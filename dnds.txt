@@ -1,0 +1,3070 @@
+local okLoad, redzlib = pcall(function()
+return loadstring(game:HttpGet("https://raw.githubusercontent.com/rafaelqcc/Other-scripts/refs/heads/main/RedzHubUI/RedzHubUI.lua"))()
+end)
+if not(okLoad and redzlib)then
+print("[Lyra] falhou carregar a UI")
+return
+end
+
+local Window = redzlib:MakeWindow({
+Title="Lyra Hub「 Christmas 」",
+SubTitle="by kayrus999 & Rick",
+SaveFolder=""
+})
+Window:AddMinimizeButton({
+Button={
+Image="rbxassetid://88716597559546",
+ImageTransparency=0,
+BackgroundTransparency=1,
+Size=UDim2.new(0,76,0,76)
+},
+Corner={
+CornerRadius=UDim.new(0,100)
+},
+})
+
+local flingsTab=Window:MakeTab({"Config Flings","rbxassetid://80947059118378"})
+
+flingsTab:AddSection({"Alvo"})
+local F={target=nil,locked=nil,method="Ball",forca="Void",updating=false,ballToken=0,
+loopBall=false,autoFling=false,view=false,viewConn=nil,doorListener=nil,blackHoleConn=nil}
+
+local Services={Players=game:GetService("Players"),ReplicatedStorage=game:GetService("ReplicatedStorage"),RunService=game:GetService("RunService"),
+Workspace=game:GetService("Workspace"),UserInputService=game:GetService("UserInputService")}
+local LocalPlayer=Services.Players.LocalPlayer
+
+local FORCAS={
+Normal={Vel=1.5e10,Tempo=.6,Alvo=900,Colide=false,Multi=1},
+Agressivo={Vel=6e10,Tempo=1.2,Alvo=4000,Colide=true,Multi=1.6},
+Void={Vel=3e11,Tempo=2.5,Alvo=3000,Colide=true,Multi=2.8,Void=true},
+}
+
+local function EsperarCond(fn,limite)
+local t0=os.clock()
+repeat
+local v=fn()
+if v then return v end
+task.wait()
+until os.clock()-t0>limite
+return nil
+end
+
+local function SetFallen(v)
+local ok=pcall(function()Services.Workspace.FallenPartsDestroyHeight=v end)
+if not ok then
+pcall(function()Services.Workspace.FallenPartsDestroyHeight=0/0 end)
+end
+end
+
+local function IsPlayerSitting(player)
+local success,result=pcall(function()
+if not player or not player.Character then return false end
+local humanoid=player.Character:FindFirstChildOfClass("Humanoid")
+if not humanoid then return false end
+if humanoid.Sit then return true end
+if humanoid.SeatPart then return true end
+return false
+end)
+return success and result or false
+end
+
+local function DeleteAllVehicles()
+pcall(function()
+Services.ReplicatedStorage:WaitForChild("RE"):WaitForChild("1Ca1r"):FireServer("DeleteAllVehicles")
+end)
+end
+
+local function ClearAllTools()
+pcall(function()
+Services.ReplicatedStorage:WaitForChild("RE"):WaitForChild("1Clea1rTool1s"):FireServer("ClearAllTools")
+end)
+end
+
+local function GetAndEquipCouch()
+local success=pcall(function()
+for _,v in ipairs(LocalPlayer.Backpack:GetChildren())do
+if v:IsA("Tool")and v.Name=="Couch"then
+v.Grip=CFrame.new(0,2,-2.5)
+v.Parent=LocalPlayer.Character
+return true
+end
+end
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+local startTime=tick()
+while tick()-startTime<.5 do
+for _,v in ipairs(LocalPlayer.Backpack:GetChildren())do
+if v:IsA("Tool")and v.Name=="Couch"then
+v.Grip=CFrame.new(0,2,-2.5)
+v.Parent=LocalPlayer.Character
+return true
+end
+end
+task.wait(.1)
+end
+end)
+return success or false
+end
+
+local function getPlayersList()
+local list={}
+pcall(function()
+for _,player in ipairs(Services.Players:GetPlayers())do
+if player~=LocalPlayer then
+table.insert(list,player.Name)
+end
+end
+end)
+table.sort(list)
+return list
+end
+
+local statusPara
+pcall(function()
+statusPara=flingsTab:AddParagraph({Title="Nenhum alvo selecionado",Desc="Método: Ball  |  Força: Void"})
+end)
+local function setTexto(obj,txt)
+if obj and typeof(obj)=="Instance"then
+pcall(function()obj.Text=txt end)
+end
+end
+local function updateStatus(extra)
+pcall(function()
+if not statusPara then return end
+setTexto(statusPara.Title,F.target and("Alvo: @"..F.target)or"Nenhum alvo selecionado")
+setTexto(statusPara.Desc,"Método: "..F.method.."  |  Força: "..F.forca..(extra and("  |  "..tostring(extra))or""))
+end)
+end
+
+local function GetTarget()
+if not F.target or F.target==""then return nil end
+local player=Services.Players:FindFirstChild(F.target)
+if not player or not player.Character then return nil end
+if not player.Character:FindFirstChild("HumanoidRootPart")then return nil end
+if not player.Character:FindFirstChildOfClass("Humanoid")then return nil end
+return player
+end
+
+local function requireTarget()
+local target=GetTarget()
+if not target then
+updateStatus("alvo inválido")
+return nil
+end
+return target
+end
+
+local targetDropdown=flingsTab:AddDropdown({Name="Target",Description="Quem vai levar",Options=getPlayersList(),Default="",Callback=function(value)
+if F.updating then return end
+if type(value)=="table"then value=value[1]end
+if value and value~=""then
+F.target=value
+F.locked=value
+else
+F.target=nil
+F.locked=nil
+end
+updateStatus()
+end})
+
+local function refreshTargets(keepSelection)
+if not targetDropdown then return end
+F.updating=true
+local list=getPlayersList()
+pcall(function()targetDropdown:Refresh(list)end)
+local keep=keepSelection and F.target
+if keep and table.find(list,keep)then
+pcall(function()targetDropdown:SetValue(keep)end)
+F.target=keep
+F.locked=keep
+else
+F.target=nil
+F.locked=nil
+pcall(function()targetDropdown:SetValue("")end)
+end
+F.updating=false
+updateStatus()
+end
+
+flingsTab:AddButton({Name="Atualizar lista",Description="Mantém o alvo se ele ainda estiver aqui",Callback=function()
+refreshTargets(true)
+end})
+
+task.spawn(function()
+task.wait(1)
+refreshTargets(false)
+end)
+
+Services.Players.PlayerAdded:Connect(function()
+task.delay(1,function()
+if targetDropdown then refreshTargets(true)end
+end)
+end)
+Services.Players.PlayerRemoving:Connect(function(player)
+if F.target==player.Name then
+F.target=nil
+F.locked=nil
+end
+task.delay(.5,function()
+if targetDropdown then refreshTargets(true)end
+end)
+end)
+
+flingsTab:AddSection({"Método e Força"})
+flingsTab:AddDropdown({Name="Method",Description="Ball usa a bola de futebol",Options={"Ball","Couch","Boat","PoliceBoat","Bus","TowTruck"},Default="Ball",Callback=function(value)
+if type(value)=="table"then value=value[1]end
+F.method=value or"Ball"
+updateStatus()
+end})
+flingsTab:AddDropdown({Name="Força do Ball",Description="Void = manda pro vazio",Options={"Normal","Agressivo","Void"},Default="Void",Callback=function(value)
+if type(value)=="table"then value=value[1]end
+F.forca=value or"Void"
+updateStatus()
+end})
+
+local function GetServerBall(timeout)
+timeout=timeout or 6
+local character=LocalPlayer.Character
+local backpack=LocalPlayer:FindFirstChildOfClass("Backpack")
+local com=Services.Workspace:FindFirstChild("WorkspaceCom")
+local serverBalls=com and com:FindFirstChild("001_SoccerBalls")
+if not character or not backpack or not serverBalls then return nil end
+local nome="Soccer"..LocalPlayer.Name
+local ball=serverBalls:FindFirstChild(nome)
+if ball then return ball end
+local tool=backpack:FindFirstChild("SoccerBall")or character:FindFirstChild("SoccerBall")
+if not tool then
+local remote=Services.ReplicatedStorage:FindFirstChild("RE")
+remote=remote and remote:FindFirstChild("1Too1l")
+if remote then pcall(function()remote:InvokeServer("PickingTools","SoccerBall")end)end
+tool=EsperarCond(function()
+return backpack:FindFirstChild("SoccerBall")or character:FindFirstChild("SoccerBall")
+end,timeout)
+end
+if not tool then return nil end
+tool.Parent=character
+ball=EsperarCond(function()return serverBalls:FindFirstChild(nome)end,timeout)
+tool.Parent=backpack
+return ball
+end
+
+local function LimparBola(ball)
+if not ball then return end
+pcall(function()
+for _,v in ipairs(ball:GetChildren())do
+if v:IsA("BodyVelocity")or v:IsA("BodyGyro")then v:Destroy()end
+end
+end)
+end
+
+local function FlingBall(target,forcaForcada)
+local cfg=FORCAS[forcaForcada or F.forca]or FORCAS.Void
+F.ballToken=F.ballToken+1
+local token=F.ballToken
+
+local character=LocalPlayer.Character
+local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+if not humanoid then return false,"sem personagem"end
+
+local tchar=target.Character
+local troot=tchar and tchar:FindFirstChild("HumanoidRootPart")
+local thum=tchar and tchar:FindFirstChildOfClass("Humanoid")
+if not troot or not thum then return false,"alvo inválido"end
+
+local ball=GetServerBall(6)
+if not ball then return false,"não consegui pegar a bola"end
+
+pcall(function()ball:SetNetworkOwner(LocalPlayer)end)
+LimparBola(ball)
+ball.Anchored=false
+ball.CanCollide=cfg.Colide
+ball.Massless=true
+pcall(function()
+ball.CustomPhysicalProperties=PhysicalProperties.new(.0001,0,0)
+end)
+
+ball.CFrame=CFrame.new(troot.Position+Vector3.new(0,1.5,0))
+ball.AssemblyLinearVelocity=Vector3.zero
+ball.AssemblyAngularVelocity=Vector3.zero
+task.wait()
+
+local dir=Vector3.new(troot.Position.X,0,troot.Position.Z)
+if dir.Magnitude<1 then dir=Vector3.new(1,0,1)end
+local velVec=(dir.Unit+Vector3.new(0,cfg.Multi,0))*cfg.Vel
+
+local bv=Instance.new("BodyVelocity")
+bv.Name="LyraFlingBV"
+bv.Velocity=velVec
+bv.MaxForce=Vector3.new(math.huge,math.huge,math.huge)
+bv.P=9e900
+bv.Parent=ball
+
+local cam=Services.Workspace.CurrentCamera
+cam.CameraSubject=thum
+if cfg.Void then
+SetFallen(-math.huge)
+end
+
+local spin=0
+local inicio=os.clock()
+local lancou=false
+
+while token==F.ballToken and ball.Parent and troot.Parent and thum.Health>0 and(os.clock()-inicio)<cfg.Tempo do
+spin=spin+47
+ball.CFrame=CFrame.new(troot.Position+Vector3.new(0,1.5,0))*CFrame.Angles(math.rad(spin),math.rad(spin*1.7),math.rad(spin*.6))
+ball.AssemblyLinearVelocity=velVec
+ball.AssemblyAngularVelocity=Vector3.new(cfg.Vel,cfg.Vel,cfg.Vel)
+task.wait()
+if troot.AssemblyLinearVelocity.Magnitude>cfg.Alvo then
+lancou=true
+if not cfg.Void then break end
+end
+end
+
+bv:Destroy()
+ball.CanCollide=false
+if cam then cam.CameraSubject=humanoid end
+if cfg.Void then
+task.delay(8,function()
+SetFallen(-500)
+end)
+end
+return lancou,lancou and nil or"alvo não saiu do lugar"
+end
+
+local function SkidFling(TargetPlayer,originalPosition)
+pcall(function()
+local Character=LocalPlayer.Character
+local Humanoid=Character and Character:FindFirstChildOfClass("Humanoid")
+local RootPart=Humanoid and Humanoid.RootPart
+local TCharacter=TargetPlayer.Character
+local THumanoid=TCharacter and TCharacter:FindFirstChildOfClass("Humanoid")
+local TRootPart=THumanoid and THumanoid.RootPart
+local THead=TCharacter and TCharacter:FindFirstChild("Head")
+if not(Character and Humanoid and RootPart and TCharacter and THumanoid and TRootPart)then return end
+if RootPart.Velocity.Magnitude<50 then
+getgenv().OldPos=RootPart.CFrame
+end
+if THead then
+Services.Workspace.CurrentCamera.CameraSubject=THead
+elseif THumanoid then
+Services.Workspace.CurrentCamera.CameraSubject=THumanoid
+end
+local FPos=function(BasePart,Pos,Ang)
+RootPart.CFrame=CFrame.new(BasePart.Position)*Pos*Ang
+Character:SetPrimaryPartCFrame(CFrame.new(BasePart.Position)*Pos*Ang)
+RootPart.Velocity=Vector3.new(3.15e9,3.15e10,3.15e9)
+RootPart.RotVelocity=Vector3.new(3.15e10,3.15e10,3.15e10)
+end
+local SFBasePart=function(BasePart)
+local TimeToWait=5
+local Time=tick()
+local Angle=0
+repeat
+if RootPart and THumanoid then
+if BasePart.Velocity.Magnitude<50 then
+Angle=Angle+100
+FPos(BasePart,CFrame.new(0,1.5,0)+THumanoid.MoveDirection*BasePart.Velocity.Magnitude/1.25,CFrame.Angles(math.rad(Angle),0,0))
+task.wait()
+FPos(BasePart,CFrame.new(0,-1.5,0)+THumanoid.MoveDirection*BasePart.Velocity.Magnitude/1.25,CFrame.Angles(math.rad(Angle),0,0))
+task.wait()
+FPos(BasePart,CFrame.new(2.25,1.5,-2.25)+THumanoid.MoveDirection*BasePart.Velocity.Magnitude/1.25,CFrame.Angles(math.rad(Angle),0,0))
+task.wait()
+FPos(BasePart,CFrame.new(-2.25,-1.5,2.25)+THumanoid.MoveDirection*BasePart.Velocity.Magnitude/1.25,CFrame.Angles(math.rad(Angle),0,0))
+task.wait()
+FPos(BasePart,CFrame.new(0,1.5,0)+THumanoid.MoveDirection,CFrame.Angles(math.rad(Angle),0,0))
+task.wait()
+FPos(BasePart,CFrame.new(0,-1.5,0)+THumanoid.MoveDirection,CFrame.Angles(math.rad(Angle),0,0))
+task.wait()
+else
+FPos(BasePart,CFrame.new(0,1.5,THumanoid.WalkSpeed),CFrame.Angles(math.rad(90),0,0))
+task.wait()
+FPos(BasePart,CFrame.new(0,-1.5,-THumanoid.WalkSpeed),CFrame.Angles(0,0,0))
+task.wait()
+FPos(BasePart,CFrame.new(0,1.5,THumanoid.WalkSpeed),CFrame.Angles(math.rad(90),0,0))
+task.wait()
+FPos(BasePart,CFrame.new(0,1.5,TRootPart.Velocity.Magnitude/1.25),CFrame.Angles(math.rad(90),0,0))
+task.wait()
+FPos(BasePart,CFrame.new(0,-1.5,-TRootPart.Velocity.Magnitude/1.25),CFrame.Angles(0,0,0))
+task.wait()
+FPos(BasePart,CFrame.new(0,1.5,TRootPart.Velocity.Magnitude/1.25),CFrame.Angles(math.rad(90),0,0))
+task.wait()
+FPos(BasePart,CFrame.new(0,-1.5,0),CFrame.Angles(math.rad(90),0,0))
+task.wait()
+FPos(BasePart,CFrame.new(0,-1.5,0),CFrame.Angles(0,0,0))
+task.wait()
+FPos(BasePart,CFrame.new(0,-1.5,0),CFrame.Angles(math.rad(-90),0,0))
+task.wait()
+FPos(BasePart,CFrame.new(0,-1.5,0),CFrame.Angles(0,0,0))
+task.wait()
+end
+else
+break
+end
+until BasePart.Velocity.Magnitude>500 or not BasePart.Parent or not TargetPlayer.Character or THumanoid.Sit or Humanoid.Health<=0 or tick()>Time+TimeToWait
+end
+local BV=Instance.new("BodyVelocity")
+BV.Parent=RootPart
+BV.Velocity=Vector3.new(9e8,9e8,9e8)
+BV.MaxForce=Vector3.new(1/0,1/0,1/0)
+Humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated,false)
+if TRootPart and THead then
+if(TRootPart.CFrame.p-THead.CFrame.p).Magnitude>5 then
+SFBasePart(THead)
+else
+SFBasePart(TRootPart)
+end
+elseif TRootPart then
+SFBasePart(TRootPart)
+elseif THead then
+SFBasePart(THead)
+end
+BV:Destroy()
+Humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated,true)
+Services.Workspace.CurrentCamera.CameraSubject=Humanoid
+task.wait(.5)
+ClearAllTools()
+if originalPosition and RootPart then
+RootPart.CFrame=originalPosition
+RootPart.Velocity=Vector3.new(0,0,0)
+RootPart.RotVelocity=Vector3.new(0,0,0)
+end
+task.wait(.3)
+ClearAllTools()
+SetFallen(-500)
+end)
+end
+
+local function KillCouch(target)
+pcall(function()
+if IsPlayerSitting(target)then
+return
+end
+local RootPart=LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+if not RootPart then return end
+local originalPosition=RootPart.CFrame
+SetFallen(0/0)
+if not GetAndEquipCouch()then
+SetFallen(-500)
+return
+end
+EsperarCond(function()return target.Character end,5)
+if not target.Character then
+SetFallen(-500)
+return
+end
+SkidFling(target,originalPosition)
+end)
+end
+
+local function BringCouch(target)
+pcall(function()
+if not target.Character or not target.Character:FindFirstChild("HumanoidRootPart")then
+return
+end
+local args={[1]="ClearAllTools"}
+Services.ReplicatedStorage.RE["1Clea1rTool1s"]:FireServer(unpack(args))
+local args={[1]="PickingTools",[2]="Couch"}
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer(unpack(args))
+local couch=LocalPlayer.Backpack:WaitForChild("Couch",2)
+if not couch then
+return
+end
+couch.Name="Chaos.Couch"
+local seat1=couch:FindFirstChild("Seat1")
+local seat2=couch:FindFirstChild("Seat2")
+local handle=couch:FindFirstChild("Handle")
+if seat1 and seat2 and handle then
+seat1.Disabled=true
+seat2.Disabled=true
+handle.Name="Handle "
+else
+return
+end
+couch.Parent=LocalPlayer.Character
+local tet=Instance.new("BodyVelocity",seat1)
+tet.MaxForce=Vector3.new(math.huge,math.huge,math.huge)
+tet.P=1250
+tet.Velocity=Vector3.new(0,0,0)
+tet.Name="#mOVOOEPF$#@F$#GERE..>V<<<<EW<V<<W"
+local limite=os.clock()+10
+repeat
+for m=1,35 do
+local pos={x=0,y=0,z=0}
+local tRoot=target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+if not tRoot then break end
+pos.x=tRoot.Position.X+(tRoot.Velocity.X/2)
+pos.y=tRoot.Position.Y+(tRoot.Velocity.Y/2)
+pos.z=tRoot.Position.Z+(tRoot.Velocity.Z/2)
+seat1.CFrame=CFrame.new(Vector3.new(pos.x,pos.y,pos.z))*CFrame.new(-2,2,0)
+task.wait()
+end
+local tHum=target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+if not tHum then break end
+if couch.Parent~=LocalPlayer.Character then couch.Parent=LocalPlayer.Character end
+if os.clock()>limite then break end
+until tHum.Sit==true
+task.wait()
+pcall(function()tet:Destroy()end)
+if couch.Parent then couch.Parent=LocalPlayer.Backpack end
+task.wait()
+local h=couch:FindFirstChild("Handle ")
+if h then h.Name="Handle" end
+task.wait(.2)
+if couch.Parent then couch.Parent=LocalPlayer.Character end
+task.wait()
+if couch.Parent then couch.Parent=LocalPlayer.Backpack end
+if couch:FindFirstChild("Handle")then couch.Handle.Name="Handle " end
+task.wait(.2)
+if couch.Parent then couch.Parent=LocalPlayer.Character end
+tet=Instance.new("BodyVelocity",seat1)
+tet.MaxForce=Vector3.new(math.huge,math.huge,math.huge)
+tet.P=1250
+tet.Velocity=Vector3.new(0,0,0)
+tet.Name="#mOVOOEPF$#@F$#GERE..>V<<<<EW<V<<W"
+task.wait()
+pcall(function()tet:Destroy()end)
+if couch.Parent then couch.Parent=LocalPlayer.Backpack end
+task.wait()
+local h2=couch:FindFirstChild("Handle ")
+if h2 then h2.Name="Handle" end
+task.wait(.3)
+if couch.Parent then couch.Parent=LocalPlayer.Character end
+task.wait(.3)
+pcall(function()couch.Grip=CFrame.new(Vector3.new(0,0,0))end)
+task.wait(.3)
+Services.ReplicatedStorage.RE["1Clea1rTool1s"]:FireServer("ClearAllTools")
+end)
+end
+
+local function KillVehicle(target,vehicleType)
+pcall(function()
+if IsPlayerSitting(target)then
+return
+end
+local character=LocalPlayer.Character
+local humanoidRootPart=character and character:FindFirstChild("HumanoidRootPart")
+local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+if not humanoidRootPart or not humanoid then return end
+local originalPosition=humanoidRootPart.CFrame
+local Vehicles=Services.Workspace:FindFirstChild("Vehicles")
+if vehicleType=="Boat"then
+humanoidRootPart.CFrame=CFrame.new(1754,-2,58)
+task.wait(.5)
+Services.ReplicatedStorage.RE:FindFirstChild("1Ca1r"):FireServer("PickingBoat","MilitaryBoatFree")
+elseif vehicleType=="PoliceBoat"then
+humanoidRootPart.CFrame=CFrame.new(1754,-2,58)
+task.wait(.5)
+local args={"PickingBoat","PoliceBoatChangeable"}
+Services.ReplicatedStorage:WaitForChild("RE"):WaitForChild("1Ca1r"):FireServer(unpack(args))
+else
+humanoidRootPart.CFrame=CFrame.new(1118.81,75.998,-1138.61)
+task.wait(.5)
+local args=vehicleType=="Bus"and{"PickingCar","SchoolBus"}or{"PickingCar","TowTruck"}
+Services.ReplicatedStorage:WaitForChild("RE"):WaitForChild("1Ca1r"):FireServer(unpack(args))
+end
+task.wait(1.5)
+local vehicle=Vehicles and Vehicles:FindFirstChild(LocalPlayer.Name.."Car")
+if not vehicle then
+humanoidRootPart.CFrame=originalPosition
+return
+end
+local seat
+if vehicleType=="Boat"or vehicleType=="PoliceBoat"then
+seat=vehicle:FindFirstChild("Body")and vehicle.Body:FindFirstChild("VehicleSeat")
+else
+seat=vehicle:FindFirstChild("Seats")and vehicle.Seats:FindFirstChild("VehicleSeat")
+if not seat then
+seat=vehicle:FindFirstChild("Body")and vehicle.Body:FindFirstChild("VehicleSeat")
+end
+end
+if not seat then
+DeleteAllVehicles()
+humanoidRootPart.CFrame=originalPosition
+return
+end
+local attempts=0
+repeat
+humanoidRootPart.CFrame=seat.CFrame*CFrame.new(0,2,0)
+task.wait(.1)
+attempts=attempts+1
+until humanoid.Sit or attempts>50 or not vehicle.Parent
+if not humanoid.Sit then
+DeleteAllVehicles()
+humanoidRootPart.CFrame=originalPosition
+return
+end
+for _,container in pairs({vehicle:FindFirstChild("Body"),vehicle:FindFirstChild("Seats")})do
+if container then
+for _,v in pairs(container:GetChildren())do
+if v:IsA("Seat")or v:IsA("VehicleSeat")then
+v.CanTouch=false
+end
+end
+end
+end
+SetFallen(0/0)
+local Spin
+if vehicleType=="Boat"or vehicleType=="PoliceBoat"then
+Spin=Instance.new("BodyAngularVelocity")
+Spin.Parent=vehicle.PrimaryPart
+Spin.MaxTorque=Vector3.new(0,math.huge,0)
+Spin.AngularVelocity=Vector3.new(0,99999,0)
+end
+local flingActive=true
+task.spawn(function()
+local startTime=tick()
+local maxTime=(vehicleType=="Boat"or vehicleType=="PoliceBoat")and 15 or 20
+while flingActive and vehicle and vehicle.Parent do
+local targetChar=target.Character
+if not targetChar then break end
+local targetRoot=targetChar:FindFirstChild("HumanoidRootPart")
+local targetHumanoid=targetChar:FindFirstChildOfClass("Humanoid")
+if not targetRoot or not targetHumanoid or targetHumanoid.Health<=0 then break end
+if targetRoot.Position.Y<-100 then break end
+if targetHumanoid.Sit then
+vehicle:SetPrimaryPartCFrame(CFrame.new(9999,-450,9999))
+task.wait(.3)
+break
+end
+if vehicleType=="Boat"or vehicleType=="PoliceBoat"then
+local angle=(tick()-startTime)*50
+if targetRoot.Velocity.Magnitude<50 then
+local movePatterns={{pos=CFrame.new(0,1.5,0)+targetHumanoid.MoveDirection*targetRoot.Velocity.Magnitude/2,rot=CFrame.Angles(math.rad(angle),0,0)},
+{pos=CFrame.new(0,-1.5,0)+targetHumanoid.MoveDirection*targetRoot.Velocity.Magnitude/2,rot=CFrame.Angles(math.rad(angle),0,0)},
+{pos=CFrame.new(1.5,1.5,-1.5)+targetHumanoid.MoveDirection*targetRoot.Velocity.Magnitude/2,rot=CFrame.Angles(math.rad(angle),0,0)},
+{pos=CFrame.new(-1.5,-1.5,1.5)+targetHumanoid.MoveDirection*targetRoot.Velocity.Magnitude/2,rot=CFrame.Angles(math.rad(angle),0,0)}}
+for _,pattern in ipairs(movePatterns)do
+if not flingActive then break end
+vehicle:SetPrimaryPartCFrame(CFrame.new(targetRoot.Position)*pattern.pos*pattern.rot)
+task.wait(.1)
+end
+else
+local speedPatterns={CFrame.new(0,1.5,targetHumanoid.WalkSpeed),CFrame.new(0,-1.5,-targetHumanoid.WalkSpeed),CFrame.new(0,1.5,targetRoot.Velocity.Magnitude/2),
+CFrame.new(0,-1.5,-targetRoot.Velocity.Magnitude/2)}
+for _,offset in ipairs(speedPatterns)do
+if not flingActive then break end
+vehicle:SetPrimaryPartCFrame(CFrame.new(targetRoot.Position)*offset*CFrame.Angles(math.rad(90),0,0))
+task.wait(.1)
+end
+end
+task.wait(.05)
+else
+local time=tick()*35
+local lateralOffset=math.sin(time)*4
+local frontBackOffset=math.cos(time)*20
+vehicle:SetPrimaryPartCFrame(targetRoot.CFrame*CFrame.new(lateralOffset,0,frontBackOffset))
+end
+if tick()-startTime>maxTime then break end
+Services.RunService.RenderStepped:Wait()
+end
+flingActive=false
+end)
+while flingActive do task.wait(.1)end
+if Spin then pcall(function()Spin:Destroy()end)end
+task.wait(.3)
+if humanoid then
+humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+end
+task.wait(.7)
+if humanoidRootPart then
+humanoidRootPart.CFrame=originalPosition
+humanoidRootPart.Velocity=Vector3.new(0,0,0)
+humanoidRootPart.RotVelocity=Vector3.new(0,0,0)
+end
+task.wait(.5)
+DeleteAllVehicles()
+SetFallen(-500)
+end)
+end
+
+local function BringVehicle(target,vehicleType)
+pcall(function()
+local character=LocalPlayer.Character
+local humanoidRootPart=character and character:FindFirstChild("HumanoidRootPart")
+local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+if not humanoidRootPart or not humanoid then return end
+local originalPosition=humanoidRootPart.CFrame
+local Vehicles=Services.Workspace:FindFirstChild("Vehicles")
+if vehicleType=="Boat"then
+humanoidRootPart.CFrame=CFrame.new(1754,-2,58)
+task.wait(.5)
+Services.ReplicatedStorage.RE:FindFirstChild("1Ca1r"):FireServer("PickingBoat","MilitaryBoatFree")
+elseif vehicleType=="PoliceBoat"then
+humanoidRootPart.CFrame=CFrame.new(1754,-2,58)
+task.wait(.5)
+Services.ReplicatedStorage.RE:FindFirstChild("1Ca1r"):FireServer("PickingBoat","PoliceBoatChangeable")
+else
+humanoidRootPart.CFrame=CFrame.new(1118.81,75.998,-1138.61)
+task.wait(.5)
+local args=vehicleType=="Bus"and{"PickingCar","SchoolBus"}or{"PickingCar","TowTruck"}
+Services.ReplicatedStorage:WaitForChild("RE"):WaitForChild("1Ca1r"):FireServer(unpack(args))
+end
+task.wait(1.5)
+local vehicle=Vehicles and Vehicles:FindFirstChild(LocalPlayer.Name.."Car")
+if not vehicle then
+humanoidRootPart.CFrame=originalPosition
+return
+end
+local seats={}
+for _,container in pairs({vehicle:FindFirstChild("Body"),vehicle:FindFirstChild("Seats")})do
+if container then
+for _,v in pairs(container:GetChildren())do
+if v:IsA("Seat")or v:IsA("VehicleSeat")then
+table.insert(seats,v)
+end
+end
+end
+end
+if#seats==0 then
+DeleteAllVehicles()
+humanoidRootPart.CFrame=originalPosition
+return
+end
+local mySeat=seats[1]
+local attempts=0
+repeat
+humanoidRootPart.CFrame=mySeat.CFrame*CFrame.new(0,2,0)
+task.wait(.1)
+attempts=attempts+1
+until humanoid.Sit or attempts>50 or not vehicle.Parent
+if not humanoid.Sit then
+DeleteAllVehicles()
+humanoidRootPart.CFrame=originalPosition
+return
+end
+SetFallen(0/0)
+local flingActive=true
+task.spawn(function()
+local startTime=tick()
+local maxTime=30
+while flingActive and vehicle and vehicle.Parent do
+local targetChar=target.Character
+if not targetChar then break end
+local targetRoot=targetChar:FindFirstChild("HumanoidRootPart")
+local targetHumanoid=targetChar:FindFirstChildOfClass("Humanoid")
+if not targetRoot or not targetHumanoid or targetHumanoid.Health<=0 then break end
+if targetHumanoid.Sit then
+for i=1,30 do
+vehicle:SetPrimaryPartCFrame(originalPosition*CFrame.new(0,5,-3))
+task.wait(.03)
+local distance=(targetRoot.Position-originalPosition.Position).Magnitude
+if distance<10 then break end
+end
+break
+end
+local distance=(targetRoot.Position-originalPosition.Position).Magnitude
+if distance<10 then break end
+for idx,seat in pairs(seats)do
+local angle=(tick()*100+(idx*60))%360
+local rad=math.rad(angle)
+local offsetX=math.cos(rad)*3
+local offsetZ=math.sin(rad)*3
+seat.CFrame=targetRoot.CFrame*CFrame.new(offsetX,2,offsetZ)
+seat.Velocity=Vector3.new(0,50,0)
+seat.CanTouch=false
+end
+if tick()-startTime>maxTime then break end
+Services.RunService.RenderStepped:Wait()
+end
+flingActive=false
+end)
+while flingActive do task.wait(.1)end
+task.wait(.3)
+if humanoid then
+humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+end
+task.wait(.7)
+if humanoidRootPart then
+humanoidRootPart.CFrame=originalPosition
+humanoidRootPart.Velocity=Vector3.new(0,0,0)
+humanoidRootPart.RotVelocity=Vector3.new(0,0,0)
+end
+task.wait(.5)
+DeleteAllVehicles()
+SetFallen(-500)
+end)
+end
+
+flingsTab:AddSection({"Ações"})
+
+local function StopAll()
+F.loopBall=false
+F.autoFling=false
+F.ballToken=F.ballToken+1
+if F.viewConn then
+F.viewConn:Disconnect()
+F.viewConn=nil
+end
+F.view=false
+local humanoid=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+if humanoid and Services.Workspace.CurrentCamera then
+Services.Workspace.CurrentCamera.CameraSubject=humanoid
+end
+updateStatus("parado")
+end
+
+local function rodar(target,bring)
+if not target then return end
+if not bring and IsPlayerSitting(target)then
+updateStatus("alvo está sentado")
+return
+end
+task.spawn(function()
+pcall(function()
+local ok,err=true,nil
+if F.method=="Ball"then
+if bring then
+updateStatus("Ball não tem bring, usei Couch")
+BringCouch(target)
+else
+updateStatus("rodando Ball "..F.forca)
+ok,err=FlingBall(target)
+end
+elseif F.method=="Couch"then
+if bring then BringCouch(target)else KillCouch(target)end
+elseif F.method=="Boat"then
+if bring then BringVehicle(target,"Boat")else KillVehicle(target,"Boat")end
+elseif F.method=="PoliceBoat"then
+if bring then BringVehicle(target,"PoliceBoat")else KillVehicle(target,"PoliceBoat")end
+elseif F.method=="Bus"then
+if bring then BringVehicle(target,"Bus")else KillVehicle(target,"Bus")end
+elseif F.method=="TowTruck"then
+if bring then BringVehicle(target,"TowTruck")else KillVehicle(target,"TowTruck")end
+end
+if not bring then
+updateStatus(ok and"aplicado"or("falhou: "..tostring(err)))
+end
+end)
+end)
+end
+
+flingsTab:AddButton({Name="Kill",Callback=function()
+rodar(requireTarget(),false)
+end})
+flingsTab:AddButton({Name="Bring",Callback=function()
+rodar(requireTarget(),true)
+end})
+flingsTab:AddButton({Name="Go To",Callback=function()
+local target=requireTarget()
+if not target then return end
+local myRoot=LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+local tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+if not myRoot or not tRoot then return end
+myRoot.CFrame=tRoot.CFrame*CFrame.new(0,0,3)
+myRoot.AssemblyLinearVelocity=Vector3.zero
+end})
+flingsTab:AddButton({Name="Parar tudo",Description="Cancela loops, fling e view",Callback=function()
+StopAll()
+end})
+
+flingsTab:AddSection({"Loops"})
+flingsTab:AddToggle({Name="View",Default=false,Callback=function(state)
+F.view=state
+if F.viewConn then
+F.viewConn:Disconnect()
+F.viewConn=nil
+end
+if state then
+F.viewConn=Services.RunService.Heartbeat:Connect(function()
+if not F.view then return end
+local target=GetTarget()
+local hum=target and target.Character:FindFirstChildOfClass("Humanoid")
+if hum then
+Services.Workspace.CurrentCamera.CameraSubject=hum
+else
+local own=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+if own then Services.Workspace.CurrentCamera.CameraSubject=own end
+end
+end)
+else
+local own=LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+if own then Services.Workspace.CurrentCamera.CameraSubject=own end
+end
+end})
+
+flingsTab:AddToggle({Name="Auto Fling",Description="Repete o método no alvo",Default=false,Callback=function(state)
+F.autoFling=state
+if not state then
+F.ballToken=F.ballToken+1
+return
+end
+task.spawn(function()
+while F.autoFling do
+local target=GetTarget()
+if target and not IsPlayerSitting(target)then
+pcall(function()
+if F.method=="Ball"then
+FlingBall(target)
+elseif F.method=="Couch"then
+KillCouch(target)
+elseif F.method=="Boat"then
+KillVehicle(target,"Boat")
+elseif F.method=="PoliceBoat"then
+KillVehicle(target,"PoliceBoat")
+elseif F.method=="Bus"then
+KillVehicle(target,"Bus")
+elseif F.method=="TowTruck"then
+KillVehicle(target,"TowTruck")
+end
+end)
+end
+local espera=os.clock()
+while F.autoFling and os.clock()-espera<1 do task.wait(.2)end
+end
+end)
+end})
+
+flingsTab:AddToggle({Name="Ball Loop",Description="Flinga com bola sem parar",Default=false,Callback=function(state)
+F.loopBall=state
+if not state then
+F.ballToken=F.ballToken+1
+return
+end
+task.spawn(function()
+while F.loopBall do
+local target=GetTarget()
+if target and not IsPlayerSitting(target)then
+pcall(function()FlingBall(target)end)
+end
+task.wait(.15)
+end
+end)
+end})
+
+flingsTab:AddSection({Name="Admin"})
+local RemoteEvent=Services.ReplicatedStorage:WaitForChild("RE"):WaitForChild("1Playe1rTrigge1rEven1t")
+local ClearToolsEvent=Services.ReplicatedStorage:WaitForChild("RE"):WaitForChild("1Clea1rTool1s")
+getgenv().AntiToolAllActive=false
+getgenv().AntiToolSingleActive=false
+local singlePlayerConnection=nil
+local allPlayersConnections={}
+local function fastRemote(tool,targetPlayer)
+pcall(function()
+if not tool or not tool:IsA("Tool")or not targetPlayer then return end
+for i=1,3 do
+task.spawn(function()
+RemoteEvent:FireServer("AcceptedToolToServer",tool.Name,targetPlayer)
+end)
+end
+task.spawn(function()
+ClearToolsEvent:FireServer("ClearAllTools")
+end)
+end)
+end
+local function scanTools(player,char)
+pcall(function()
+if not char then return end
+for _,child in ipairs(char:GetChildren())do
+if child:IsA("Tool")then
+task.spawn(fastRemote,child,player)
+end
+end
+end)
+end
+local function monitorSinglePlayer(player)
+pcall(function()
+if player==LocalPlayer then return end
+local connections={}
+if player.Character then
+scanTools(player,player.Character)
+table.insert(connections,player.Character.ChildAdded:Connect(function(tool)
+if tool:IsA("Tool")and getgenv().AntiToolSingleActive then
+task.spawn(fastRemote,tool,player)
+end
+end))
+end
+table.insert(connections,player.CharacterAdded:Connect(function(char)
+scanTools(player,char)
+table.insert(connections,char.ChildAdded:Connect(function(tool)
+if tool:IsA("Tool")and getgenv().AntiToolSingleActive then
+task.spawn(fastRemote,tool,player)
+end
+end))
+end))
+table.insert(connections,task.spawn(function()
+while getgenv().AntiToolSingleActive and player.Parent==Services.Players do
+if player.Character then
+scanTools(player,player.Character)
+end
+task.wait(.2)
+end
+end))
+return connections
+end)
+return{}
+end
+local function disconnectSinglePlayer()
+pcall(function()
+if singlePlayerConnection then
+for _,conn in ipairs(singlePlayerConnection)do
+if typeof(conn)=="RBXScriptConnection"and conn.Connected then
+conn:Disconnect()
+elseif typeof(conn)=="thread"then
+task.cancel(conn)
+end
+end
+singlePlayerConnection=nil
+end
+end)
+end
+local function monitorAllPlayers(player)
+pcall(function()
+if player==LocalPlayer then return end
+if allPlayersConnections[player]then return end
+local connections={}
+allPlayersConnections[player]=connections
+if player.Character then
+scanTools(player,player.Character)
+table.insert(connections,player.Character.ChildAdded:Connect(function(tool)
+if tool:IsA("Tool")and getgenv().AntiToolAllActive then
+task.spawn(fastRemote,tool,player)
+end
+end))
+end
+table.insert(connections,player.CharacterAdded:Connect(function(char)
+scanTools(player,char)
+table.insert(connections,char.ChildAdded:Connect(function(tool)
+if tool:IsA("Tool")and getgenv().AntiToolAllActive then
+task.spawn(fastRemote,tool,player)
+end
+end))
+end))
+table.insert(connections,task.spawn(function()
+while getgenv().AntiToolAllActive and player.Parent==Services.Players do
+if player.Character then
+scanTools(player,player.Character)
+end
+task.wait(.2)
+end
+end))
+end)
+end
+local function disconnectAllPlayers()
+pcall(function()
+for _,conns in pairs(allPlayersConnections)do
+for _,conn in ipairs(conns)do
+if typeof(conn)=="RBXScriptConnection"and conn.Connected then
+conn:Disconnect()
+elseif typeof(conn)=="thread"then
+task.cancel(conn)
+end
+end
+end
+table.clear(allPlayersConnections)
+end)
+end
+flingsTab:AddToggle({Name="Anti Tool Player",Default=false,Callback=function(state)
+pcall(function()
+getgenv().AntiToolSingleActive=state
+if state then
+if not F.target or F.target==""then
+getgenv().AntiToolSingleActive=false
+return
+end
+local targetPlayer=Services.Players:FindFirstChild(F.target)
+if not targetPlayer then
+getgenv().AntiToolSingleActive=false
+return
+end
+singlePlayerConnection=monitorSinglePlayer(targetPlayer)
+else
+disconnectSinglePlayer()
+end
+end)
+end})
+flingsTab:AddToggle({Name="Anti Tool All Players",Default=false,Callback=function(state)
+pcall(function()
+getgenv().AntiToolAllActive=state
+if state then
+for _,player in ipairs(Services.Players:GetPlayers())do
+if player~=LocalPlayer then
+monitorAllPlayers(player)
+end
+end
+if not allPlayersConnections["_listener"]then
+allPlayersConnections["_listener"]={Services.Players.PlayerAdded:Connect(function(player)
+if getgenv().AntiToolAllActive then
+monitorAllPlayers(player)
+end
+end)}
+end
+else
+disconnectAllPlayers()
+end
+end)
+end})
+flingsTab:AddSection({Name="Novos Métodos"})
+local englishFlingActive=false
+flingsTab:AddToggle({Name="Fling Couch Method English [TOP 1]",Default=false,Callback=function(state)
+pcall(function()
+englishFlingActive=state
+if englishFlingActive then
+task.spawn(function()
+while englishFlingActive do
+if F.target then
+local target=Services.Players:FindFirstChild(F.target)
+if target and target.Character then
+local char=LocalPlayer.Character
+local root=char and char:FindFirstChild("HumanoidRootPart")
+local tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+local tHum=target.Character:FindFirstChildOfClass("Humanoid")
+local hum=char and char:FindFirstChildOfClass("Humanoid")
+if root and tRoot and tHum and hum then
+local args={[1]="ClearAllTools"}
+if Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s"):FireServer(unpack(args))
+end
+task.wait(.3)
+if Services.ReplicatedStorage.RE:FindFirstChild("1Too1l")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+end
+local original=root.CFrame
+local tool=LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
+if tool then tool.Parent=char end
+SetFallen(-math.huge)
+local bv=Instance.new("BodyVelocity")
+bv.Name="FlingForce"
+bv.Velocity=Vector3.new(9e8,9e8,9e8)
+bv.MaxForce=Vector3.new(math.huge,math.huge,math.huge)
+bv.Parent=root
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,false)
+hum.PlatformStand=false
+Services.Workspace.CurrentCamera.CameraSubject=tRoot
+local angle=0
+while englishFlingActive and target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")do
+tHum=target.Character:FindFirstChildOfClass("Humanoid")
+tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+if not tRoot or tHum.Sit or tRoot.Position.Y>=70000 then break end
+local moveDir=tHum.MoveDirection
+local offset=Vector3.new(0,0,0)
+if moveDir.Magnitude>=.01 then
+local speed=tHum.WalkSpeed
+local studs=13
+if speed>16 then studs=studs+math.floor((speed-16)/9)*9 end
+offset=moveDir.Unit*studs
+end
+angle=angle+30
+root.CFrame=CFrame.new(tRoot.Position+offset+Vector3.new(0,1,0))*CFrame.Angles(math.rad(angle),0,0)
+root.Velocity=Vector3.new(9e8,9e8,9e8)
+root.RotVelocity=Vector3.new(9e8,9e8,9e8)
+task.wait()
+end
+bv:Destroy()
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,true)
+hum.PlatformStand=false
+root.CFrame=original
+Services.Workspace.CurrentCamera.CameraSubject=hum
+for _,p in pairs(char:GetDescendants())do
+if p:IsA("BasePart")then
+p.Velocity=Vector3.zero
+p.RotVelocity=Vector3.zero
+end
+end
+hum:UnequipTools()
+if Services.ReplicatedStorage.RE:FindFirstChild("1Too1l")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+end
+end
+end
+end
+task.wait(.5)
+end
+end)
+end
+end)
+end})
+local brazilianFlingActive=false
+flingsTab:AddToggle({Name="Fling Couch Method Brazilian Server",Default=false,Callback=function(state)
+pcall(function()
+brazilianFlingActive=state
+if brazilianFlingActive then
+task.spawn(function()
+while brazilianFlingActive do
+if F.target then
+local target=Services.Players:FindFirstChild(F.target)
+if target and target.Character then
+local char=LocalPlayer.Character
+local root=char and char:FindFirstChild("HumanoidRootPart")
+local tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+local tHum=target.Character:FindFirstChildOfClass("Humanoid")
+local hum=char and char:FindFirstChildOfClass("Humanoid")
+if root and tRoot and tHum and hum then
+local args={[1]="ClearAllTools"}
+if Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s"):FireServer(unpack(args))
+end
+task.wait(.3)
+if Services.ReplicatedStorage.RE:FindFirstChild("1Too1l")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+end
+local original=root.CFrame
+local tool=LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
+if tool then tool.Parent=char end
+SetFallen(-math.huge)
+local bv=Instance.new("BodyVelocity")
+bv.Name="FlingForce"
+bv.Velocity=Vector3.new(9e8,9e8,9e8)
+bv.MaxForce=Vector3.new(math.huge,math.huge,math.huge)
+bv.Parent=root
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,false)
+hum.PlatformStand=false
+Services.Workspace.CurrentCamera.CameraSubject=tRoot
+local angle=0
+while brazilianFlingActive and target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")do
+tHum=target.Character:FindFirstChildOfClass("Humanoid")
+tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+if not tRoot or tHum.Sit or tRoot.Position.Y>=70000 then break end
+local moveDir=tHum.MoveDirection
+local offset=Vector3.new(0,0,0)
+if moveDir.Magnitude>=.01 then
+offset=moveDir.Unit
+end
+angle=angle+30
+root.CFrame=CFrame.new(tRoot.Position+offset+Vector3.new(0,1,0))*CFrame.Angles(math.rad(angle),0,0)
+root.Velocity=Vector3.new(9e8,9e8,9e8)
+root.RotVelocity=Vector3.new(9e8,9e8,9e8)
+task.wait()
+end
+bv:Destroy()
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,true)
+hum.PlatformStand=false
+root.CFrame=original
+Services.Workspace.CurrentCamera.CameraSubject=hum
+for _,p in pairs(char:GetDescendants())do
+if p:IsA("BasePart")then
+p.Velocity=Vector3.zero
+p.RotVelocity=Vector3.zero
+end
+end
+hum:UnequipTools()
+if Services.ReplicatedStorage.RE:FindFirstChild("1Too1l")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+end
+end
+end
+end
+task.wait(.5)
+end
+end)
+end
+end)
+end})
+flingsTab:AddButton({Name="Glitch/Fling Couch",Callback=function()
+pcall(function()
+if not F.target then return end
+local target=Services.Players:FindFirstChild(F.target)
+if not target or not target.Character then return end
+local char=LocalPlayer.Character
+local root=char and char:FindFirstChild("HumanoidRootPart")
+local tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+local tHum=target.Character:FindFirstChildOfClass("Humanoid")
+local hum=char and char:FindFirstChildOfClass("Humanoid")
+if not(root and tRoot and tHum and hum)then return end
+local args={[1]="ClearAllTools"}
+if Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s"):FireServer(unpack(args))
+end
+task.wait(.3)
+if Services.ReplicatedStorage.RE:FindFirstChild("1Too1l")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+end
+local original=root.CFrame
+local tool=LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
+if tool then tool.Parent=char end
+SetFallen(-math.huge)
+local bv=Instance.new("BodyVelocity")
+bv.Name="FlingForce"
+bv.Velocity=Vector3.new(9e8,9e8,9e8)
+bv.MaxForce=Vector3.new(math.huge,math.huge,math.huge)
+bv.Parent=root
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,false)
+hum.PlatformStand=false
+Services.Workspace.CurrentCamera.CameraSubject=tRoot
+local angle=0
+local t=tick()
+while tick()-t<3 and target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")do
+tHum=target.Character:FindFirstChildOfClass("Humanoid")
+tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+if not tRoot then break end
+angle=angle+30
+root.CFrame=CFrame.new(tRoot.Position+Vector3.new(0,1,0))*CFrame.Angles(math.rad(angle),0,0)
+root.Velocity=Vector3.new(9e8,9e8,9e8)
+root.RotVelocity=Vector3.new(9e8,9e8,9e8)
+task.wait()
+end
+bv:Destroy()
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,true)
+hum.PlatformStand=false
+root.CFrame=original
+Services.Workspace.CurrentCamera.CameraSubject=hum
+for _,p in pairs(char:GetDescendants())do
+if p:IsA("BasePart")then
+p.Velocity=Vector3.zero
+p.RotVelocity=Vector3.zero
+end
+end
+hum:UnequipTools()
+if Services.ReplicatedStorage.RE:FindFirstChild("1Too1l")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+end
+end)
+end})
+local touchedFlingActive=false
+local shieldBall=nil
+local shieldLoop=nil
+flingsTab:AddToggle({Name="Fling Ball Aura",Default=false,Callback=function(state)
+pcall(function()
+touchedFlingActive=state
+if touchedFlingActive then
+local character=LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local backpack=LocalPlayer:WaitForChild("Backpack")
+local com=Services.Workspace:WaitForChild("WorkspaceCom")
+local serverBalls=com:WaitForChild("001_SoccerBalls")
+if character:FindFirstChild("ShieldBall")then return end
+if not backpack:FindFirstChild("SoccerBall")and not character:FindFirstChild("SoccerBall")then
+if Services.ReplicatedStorage.RE:FindFirstChild("1Too1l")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","SoccerBall")
+end
+end
+EsperarCond(function()return backpack:FindFirstChild("SoccerBall")or character:FindFirstChild("SoccerBall")end,5)
+local ballTool=backpack:FindFirstChild("SoccerBall")
+if ballTool then ballTool.Parent=character end
+EsperarCond(function()return serverBalls:FindFirstChild("Soccer"..LocalPlayer.Name)end,5)
+shieldBall=serverBalls:FindFirstChild("Soccer"..LocalPlayer.Name)
+if not shieldBall then return end
+shieldBall.Name="ShieldBall"
+shieldBall.CanCollide=false
+shieldBall.Massless=true
+shieldBall.CustomPhysicalProperties=PhysicalProperties.new(.0001,0,0)
+if shieldBall:FindFirstChildWhichIsA("BodyVelocity")then
+shieldBall:FindFirstChildWhichIsA("BodyVelocity"):Destroy()
+end
+local bv=Instance.new("BodyVelocity")
+bv.Name="FlingPower"
+bv.Velocity=Vector3.new(9e8,9e8,9e8)
+bv.MaxForce=Vector3.new(math.huge,math.huge,math.huge)
+bv.P=9e900
+bv.Parent=shieldBall
+local torso=character:FindFirstChild("UpperTorso")or character:FindFirstChild("HumanoidRootPart")
+shieldLoop=Instance.new("BindableEvent")
+shieldLoop.Name="ShieldLoop"
+shieldLoop.Parent=character
+task.spawn(function()
+while touchedFlingActive and shieldLoop and shieldLoop.Parent and shieldBall and shieldBall.Parent and torso and torso.Parent do
+shieldBall.CFrame=torso.CFrame
+task.wait(1/60)
+end
+end)
+else
+if shieldBall then
+pcall(function()shieldBall:Destroy()end)
+shieldBall=nil
+end
+if shieldLoop then
+pcall(function()shieldLoop:Destroy()end)
+shieldLoop=nil
+end
+end
+end)
+end})
+local loopTP=false
+local flingCouchActive=false
+local flingCouchFastActive=false
+flingsTab:AddToggle({Name="Loop TP To Player",Default=false,Callback=function(state)
+pcall(function()
+loopTP=state
+if loopTP then
+task.spawn(function()
+while loopTP and F.target do
+local target=Services.Players:FindFirstChild(F.target)
+if target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")then
+local myChar=LocalPlayer.Character
+if myChar and myChar:FindFirstChild("HumanoidRootPart")then
+myChar.HumanoidRootPart.CFrame=target.Character.HumanoidRootPart.CFrame
+end
+end
+task.wait(.02)
+end
+end)
+end
+end)
+end})
+flingsTab:AddToggle({Name="Fling Sofa Loop",Default=false,Callback=function(state)
+pcall(function()
+flingCouchActive=state
+task.spawn(function()
+while flingCouchActive do
+if F.target then
+local target=Services.Players:FindFirstChild(F.target)
+if target and target.Character then
+local char=LocalPlayer.Character
+local root=char and char:FindFirstChild("HumanoidRootPart")
+local tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+local tHum=target.Character:FindFirstChildOfClass("Humanoid")
+local hum=char and char:FindFirstChildOfClass("Humanoid")
+if root and tRoot and tHum and hum then
+local args={[1]="ClearAllTools"}
+Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s"):FireServer(unpack(args))
+task.wait(.3)
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+local original=root.CFrame
+local tool=LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
+if tool then tool.Parent=char end
+SetFallen(-math.huge)
+local bv=Instance.new("BodyVelocity")
+bv.Name="FlingForce"
+bv.Velocity=Vector3.new(9e8,9e8,9e8)
+bv.MaxForce=Vector3.new(math.huge,math.huge,math.huge)
+bv.Parent=root
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,false)
+hum.PlatformStand=false
+Services.Workspace.CurrentCamera.CameraSubject=tRoot
+local angle=0
+while flingCouchActive and target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")do
+tHum=target.Character:FindFirstChildOfClass("Humanoid")
+tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+if not tRoot or tHum.Sit or tRoot.Position.Y>=70000 then break end
+local moveDir=tHum.MoveDirection
+local offset=Vector3.new(0,0,0)
+if moveDir.Magnitude>=.01 then
+local speed=tHum.WalkSpeed
+local studs=13
+if speed>16 then studs=studs+math.floor((speed-16)/9)*9 end
+offset=moveDir.Unit*studs
+end
+angle=angle+30
+root.CFrame=CFrame.new(tRoot.Position+offset+Vector3.new(0,1,0))*CFrame.Angles(math.rad(angle),0,0)
+root.Velocity=Vector3.new(9e8,9e8,9e8)
+root.RotVelocity=Vector3.new(9e8,9e8,9e8)
+task.wait()
+end
+bv:Destroy()
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,true)
+hum.PlatformStand=false
+root.CFrame=original
+Services.Workspace.CurrentCamera.CameraSubject=hum
+for _,p in pairs(char:GetDescendants())do if p:IsA("BasePart")then p.Velocity=Vector3.zero p.RotVelocity=Vector3.zero end end
+hum:UnequipTools()
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+end
+end
+end
+task.wait(.5)
+end
+end)
+end)
+end})
+flingsTab:AddToggle({Name="Fling Couch Rápido",Default=false,Callback=function(state)
+pcall(function()
+flingCouchFastActive=state
+task.spawn(function()
+while flingCouchFastActive do
+if F.target then
+local target=Services.Players:FindFirstChild(F.target)
+if target and target.Character then
+local char=LocalPlayer.Character
+local root=char and char:FindFirstChild("HumanoidRootPart")
+local tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+local tHum=target.Character:FindFirstChildOfClass("Humanoid")
+local hum=char and char:FindFirstChildOfClass("Humanoid")
+if root and tRoot and tHum and hum then
+local args={[1]="ClearAllTools"}
+Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s"):FireServer(unpack(args))
+task.wait(.2)
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+local original=root.CFrame
+local tool=LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
+if tool then tool.Parent=char end
+SetFallen(-math.huge)
+local bv=Instance.new("BodyVelocity")
+bv.Name="FlingForce"
+bv.Velocity=Vector3.new(9e8,9e8,9e8)
+bv.MaxForce=Vector3.new(math.huge,math.huge,math.huge)
+bv.Parent=root
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,false)
+hum.PlatformStand=false
+Services.Workspace.CurrentCamera.CameraSubject=tRoot
+local angle=0
+while flingCouchFastActive and target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")do
+tHum=target.Character:FindFirstChildOfClass("Humanoid")
+tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+if not tRoot or tHum.Sit or tRoot.Position.Y>=70000 then break end
+local moveDir=tHum.MoveDirection
+local offset=Vector3.new(0,0,0)
+if moveDir.Magnitude>=.01 then
+local speed=tHum.WalkSpeed
+local studs=13
+if speed>16 then studs=studs+math.floor((speed-16)/9)*9 end
+offset=moveDir.Unit*studs
+end
+angle=angle+90
+root.CFrame=CFrame.new(tRoot.Position+offset+Vector3.new(0,1,0))*CFrame.Angles(math.rad(angle),0,0)
+root.Velocity=Vector3.new(9e8,9e8,9e8)
+root.RotVelocity=Vector3.new(9e8,9e8,9e8)
+task.wait(.02)
+end
+bv:Destroy()
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,true)
+hum.PlatformStand=false
+root.CFrame=original
+Services.Workspace.CurrentCamera.CameraSubject=hum
+for _,p in pairs(char:GetDescendants())do
+if p:IsA("BasePart")then
+p.Velocity=Vector3.zero
+p.RotVelocity=Vector3.zero
+end
+end
+hum:UnequipTools()
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+end
+end
+end
+task.wait(.2)
+end
+end)
+end)
+end})
+flingsTab:AddButton({Name="Fling Portas",Callback=function()
+pcall(function()
+if not F.target then return end
+local TargetPlayer=Services.Players:FindFirstChild(F.target)
+if not TargetPlayer or not TargetPlayer.Character or not TargetPlayer.Character:FindFirstChild("HumanoidRootPart")then
+return
+end
+local Character=LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local HRP=Character:WaitForChild("HumanoidRootPart")
+local BlackHole=Services.Workspace:FindFirstChild("RedzHub_BlackHoleTarget")or Instance.new("Part")
+BlackHole.Size=Vector3.new(100000,100000,100000)
+BlackHole.Transparency=1
+BlackHole.Anchored=true
+BlackHole.CanCollide=false
+BlackHole.Name="RedzHub_BlackHoleTarget"
+BlackHole.Parent=Services.Workspace
+local baseAttachment=BlackHole:FindFirstChild("RedzHub_BlackHoleAttachment")or Instance.new("Attachment")
+baseAttachment.Name="RedzHub_BlackHoleAttachment"
+baseAttachment.Parent=BlackHole
+if F.blackHoleConn then
+pcall(function()F.blackHoleConn:Disconnect()end)
+F.blackHoleConn=nil
+end
+F.blackHoleConn=Services.RunService.Heartbeat:Connect(function()
+if not BlackHole.Parent then
+if F.blackHoleConn then F.blackHoleConn:Disconnect()end
+return
+end
+pcall(function()
+if Character and Character:FindFirstChild("HumanoidRootPart")then
+BlackHole.CFrame=HRP.CFrame
+end
+end)
+end)
+local doors={}
+local function SetupDoor(part)
+if not part:IsA("BasePart")or part.Anchored or not string.find(part.Name,"Door")then return end
+if part:FindFirstChild("RedzHub_Attached")then return end
+part.CanCollide=false
+for _,obj in ipairs(part:GetChildren())do
+if obj:IsA("AlignPosition")or obj:IsA("Torque")or obj:IsA("Attachment")then
+obj:Destroy()
+end
+end
+local marker=Instance.new("BoolValue",part)
+marker.Name="RedzHub_Attached"
+local a1=Instance.new("Attachment",part)
+local align=Instance.new("AlignPosition",part)
+align.Attachment0=a1
+align.Attachment1=baseAttachment
+align.MaxForce=1e20
+align.MaxVelocity=math.huge
+align.Responsiveness=99999
+local torque=Instance.new("Torque",part)
+torque.Attachment0=a1
+torque.RelativeTo=Enum.ActuatorRelativeTo.World
+torque.Torque=Vector3.new(math.random(-10e5,10e5)*1000,math.random(-10e5,10e5)*10000,math.random(-10e5,10e5)*100)
+table.insert(doors,{Part=part,Align=align})
+end
+for _,obj in ipairs(Services.Workspace:GetDescendants())do
+if obj:IsA("BasePart")and string.find(obj.Name,"Door")then
+SetupDoor(obj)
+end
+end
+if F.doorListener then
+pcall(function()F.doorListener:Disconnect()end)
+end
+F.doorListener=Services.Workspace.DescendantAdded:Connect(function(obj)
+if obj:IsA("BasePart")and string.find(obj.Name,"Door")then
+SetupDoor(obj)
+end
+end)
+local function FlingPlayer(player)
+local char=player.Character
+if not char then return end
+local targetHRP=char:FindFirstChild("HumanoidRootPart")
+if not targetHRP then return end
+local targetAttachment=targetHRP:FindFirstChild("RedzHub_TargetAttachment")
+if not targetAttachment then
+targetAttachment=Instance.new("Attachment",targetHRP)
+targetAttachment.Name="RedzHub_TargetAttachment"
+end
+for _,d in ipairs(doors)do
+if d.Align then
+d.Align.Attachment1=targetAttachment
+end
+end
+local start=tick()
+while tick()-start<6 do
+if not Character or not HRP or not player.Character or not targetHRP or not targetHRP.Parent then break end
+local distance=(HRP.Position-targetHRP.Position).Magnitude
+BlackHole.CFrame=targetHRP.CFrame
+if distance>=3000 then
+break
+end
+Services.RunService.Heartbeat:Wait()
+end
+for _,d in ipairs(doors)do
+if d.Align then
+d.Align.Attachment1=baseAttachment
+end
+end
+BlackHole.CFrame=HRP.CFrame
+end
+task.defer(function()
+FlingPlayer(TargetPlayer)
+end)
+end)
+end})
+flingsTab:AddButton({Name="Fling Ball Car",Callback=function()
+pcall(function()
+if not F.target then return end
+local targetPlayer=Services.Players:FindFirstChild(F.target)
+if not targetPlayer then return end
+local character=LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local backpack=LocalPlayer:WaitForChild("Backpack")
+local com=Services.Workspace:WaitForChild("WorkspaceCom")
+local serverBalls=com:WaitForChild("001_SoccerBalls")
+if not backpack:FindFirstChild("SoccerBall")and not character:FindFirstChild("SoccerBall")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","SoccerBall")
+end
+EsperarCond(function()return backpack:FindFirstChild("SoccerBall")or character:FindFirstChild("SoccerBall")end,5)
+local ballTool=backpack:FindFirstChild("SoccerBall")
+if ballTool then
+ballTool.Parent=character
+end
+EsperarCond(function()return serverBalls:FindFirstChild("Soccer"..LocalPlayer.Name)end,5)
+local Ball=serverBalls:FindFirstChild("Soccer"..LocalPlayer.Name)
+if not Ball then return end
+Ball.CanCollide=false
+Ball.Massless=true
+Ball.CustomPhysicalProperties=PhysicalProperties.new(.0001,0,0)
+local vehicleFolder=Services.Workspace:FindFirstChild("Vehicles")
+if not vehicleFolder then return end
+local targetCar=vehicleFolder:FindFirstChild(targetPlayer.Name.."Car")
+if not targetCar then return end
+if Ball:FindFirstChildWhichIsA("BodyVelocity")then
+Ball:FindFirstChildWhichIsA("BodyVelocity"):Destroy()
+end
+local bv=Instance.new("BodyVelocity")
+bv.Name="FlingPower"
+bv.Velocity=Vector3.new(9e8,9e8,9e8)
+bv.MaxForce=Vector3.new(math.huge,math.huge,math.huge)
+bv.P=9e900
+bv.Parent=Ball
+task.spawn(function()
+while targetCar and targetCar:IsDescendantOf(Services.Workspace)and targetPlayer.Parent==Services.Players do
+if targetCar.PrimaryPart then
+local pos=targetCar.PrimaryPart.Position+Vector3.new(0,math.sin(tick()*3)*2,0)
+Ball.CFrame=CFrame.new(pos)*CFrame.Angles(0,tick()*2,0)
+else
+local part=targetCar:FindFirstChildWhichIsA("BasePart")
+if part then
+local pos=part.Position+Vector3.new(0,math.sin(tick()*3)*2,0)
+Ball.CFrame=CFrame.new(pos)
+end
+end
+task.wait(1/60)
+end
+end)
+end)
+end})
+flingsTab:AddButton({Name="Fling Canoa",Callback=function()
+pcall(function()
+if not F.target then return end
+local target=Services.Players:FindFirstChild(F.target)
+if not target then return end
+local char=LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local humanoid=char:WaitForChild("Humanoid")
+local root=char:WaitForChild("HumanoidRootPart")
+if humanoid.Sit then
+humanoid.Sit=false
+task.wait(.5)
+end
+root.CFrame=Services.Workspace.WorkspaceCom["001_CanoeCloneButton"].Button.CFrame
+task.wait(.4)
+fireclickdetector(Services.Workspace.WorkspaceCom["001_CanoeCloneButton"].Button.ClickDetector,0)
+task.wait(.4)
+local canoe=Services.Workspace.WorkspaceCom["001_CanoeStorage"].Canoe
+local seat=canoe:FindFirstChild("VehicleSeat")
+if not canoe.PrimaryPart then
+canoe.PrimaryPart=seat
+end
+local tentativas=0
+repeat
+char:MoveTo(seat.Position+Vector3.new(0,3,0))
+task.wait(.05)
+seat:Sit(humanoid)
+tentativas=tentativas+1
+until humanoid.Sit or tentativas>100
+if not humanoid.Sit then return end
+local targetChar=target.Character or target.CharacterAdded:Wait()
+local targetRoot=targetChar:WaitForChild("HumanoidRootPart")
+local targetHum=targetChar:WaitForChild("Humanoid")
+local force=Instance.new("BodyForce",canoe.PrimaryPart)
+local angular=Instance.new("BodyAngularVelocity",canoe.PrimaryPart)
+angular.MaxTorque=Vector3.new(1e9,1e9,1e9)
+angular.AngularVelocity=Vector3.new(1000,5000,1000)
+angular.P=1e9
+local distancia=10
+local sentido=1
+local start=tick()
+while tick()-start<10 and humanoid.Sit and targetChar and targetHum and targetHum.Health>0 do
+local offset=targetRoot.CFrame.LookVector*distancia*sentido
+local pos=targetRoot.Position+offset
+canoe:SetPrimaryPartCFrame(CFrame.new(pos,targetRoot.Position))
+sentido=-sentido
+local dir=(targetRoot.Position-canoe.PrimaryPart.Position).Unit
+force.Force=dir*1e6+Vector3.new(0,Services.Workspace.Gravity*canoe.PrimaryPart:GetMass(),0)
+task.wait()
+end
+pcall(function()force:Destroy()end)
+pcall(function()angular:Destroy()end)
+end)
+end})
+flingsTab:AddButton({Name="Car Bring",Callback=function()
+pcall(function()
+if not F.target then return end
+local character=LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local humanoidRootPart=character:FindFirstChild("HumanoidRootPart")
+if not humanoidRootPart then return end
+local humanoid=character:FindFirstChildOfClass("Humanoid")
+if not humanoid then return end
+local originalPosition=humanoidRootPart.CFrame
+local function GetBus()
+local vehicles=Services.Workspace:FindFirstChild("Vehicles")
+if vehicles then
+return vehicles:FindFirstChild(LocalPlayer.Name.."Car")
+end
+return nil
+end
+local bus=GetBus()
+if not bus then
+humanoidRootPart.CFrame=CFrame.new(1118.81,75.998,-1138.61)
+task.wait(.5)
+local remoteEvent=Services.ReplicatedStorage:FindFirstChild("RE")
+if remoteEvent and remoteEvent:FindFirstChild("1Ca1r")then
+remoteEvent["1Ca1r"]:FireServer("PickingCar","SchoolBus")
+end
+task.wait(1)
+bus=GetBus()
+end
+if not bus or not bus.PrimaryPart then return end
+humanoidRootPart.CFrame=CFrame.new(1108.079956,78.852867,-1146.426147)
+task.wait(.4)
+local seat=bus:FindFirstChild("Body")and bus.Body:FindFirstChild("VehicleSeat")
+if seat and not humanoid.Sit then
+for i=1,5 do
+seat:Sit(humanoid)
+local timeout=tick()+1
+repeat task.wait(.2)until humanoid.Sit or tick()>timeout
+if humanoid.Sit then break end
+end
+end
+local function TrackPlayer()
+while true do
+if F.target then
+local targetPlayer=Services.Players:FindFirstChild(F.target)
+if targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChild("HumanoidRootPart")then
+local targetRoot=targetPlayer.Character.HumanoidRootPart
+local targetHumanoid=targetPlayer.Character:FindFirstChildOfClass("Humanoid")
+if targetHumanoid and targetHumanoid.Sit then
+bus:SetPrimaryPartCFrame(originalPosition)
+task.wait(.7)
+local args={[1]="DeleteAllVehicles"}
+Services.ReplicatedStorage.RE:FindFirstChild("1Ca1r"):FireServer(unpack(args))
+break
+else
+local time=tick()*35
+local lateralOffset=math.sin(time)*4
+local frontBackOffset=math.cos(time)*20
+bus:SetPrimaryPartCFrame(targetRoot.CFrame*CFrame.new(lateralOffset,0,frontBackOffset))
+end
+end
+end
+if not bus or not bus.Parent then break end
+Services.RunService.RenderStepped:Wait()
+end
+end
+task.spawn(TrackPlayer)
+end)
+end})
+flingsTab:AddButton({Name="Car Kill",Callback=function()
+pcall(function()
+if not F.target then return end
+local Character=LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local Humanoid=Character:FindFirstChildOfClass("Humanoid")
+local RootPart=Character:FindFirstChild("HumanoidRootPart")
+local Vehicles=Services.Workspace:FindFirstChild("Vehicles")
+local OldPos=RootPart and RootPart.CFrame
+if not Humanoid or not RootPart then return end
+RootPart.CFrame=CFrame.new(1118.81,75.998,-1138.61)
+task.wait(.5)
+local PCar=Vehicles and Vehicles:FindFirstChild(LocalPlayer.Name.."Car")
+if not PCar then
+Services.ReplicatedStorage.RE:FindFirstChild("1Ca1r"):FireServer("PickingCar","SchoolBus")
+task.wait(1)
+PCar=Vehicles and Vehicles:FindFirstChild(LocalPlayer.Name.."Car")
+end
+RootPart.CFrame=CFrame.new(1108.079956,78.852867,-1146.426147)
+task.wait(.4)
+if PCar then
+local Seat=PCar:FindFirstChild("Body")and PCar.Body:FindFirstChild("VehicleSeat")
+if Seat then
+for i=1,2 do
+Seat:Sit(Humanoid)
+local timeout=tick()+1
+repeat task.wait(.2)until Humanoid.Sit or tick()>timeout
+if Humanoid.Sit then break end
+end
+end
+end
+if PCar and not PCar.PrimaryPart then
+local Body=PCar:FindFirstChild("Body")
+if Body and Body:FindFirstChild("VehicleSeat")then
+PCar.PrimaryPart=Body.VehicleSeat
+end
+end
+local TargetPlayer=Services.Players:FindFirstChild(F.target)
+if TargetPlayer then
+local TargetC=TargetPlayer.Character
+local TargetH=TargetC and TargetC:FindFirstChildOfClass("Humanoid")
+local TargetRP=TargetC and TargetC:FindFirstChild("HumanoidRootPart")
+if TargetC and TargetH and TargetRP and not TargetH.Sit then
+while TargetH.Health>0 and not TargetH.Sit do
+task.wait()
+local randomX,randomY,randomZ=math.random(-360,360),math.random(-360,360),math.random(-360,360)
+local function kill(alvo,pos,angulo)
+if PCar and PCar.PrimaryPart then
+PCar:PivotTo(CFrame.new(alvo.Position)*pos*angulo)
+end
+end
+local offset=TargetH.MoveDirection*(TargetRP.Velocity.Magnitude/1.05)
+kill(TargetRP,CFrame.new(0,1,0)+offset,CFrame.Angles(math.rad(randomX),math.rad(randomY),math.rad(randomZ)))
+kill(TargetRP,CFrame.new(0,-2.25,5)+offset,CFrame.Angles(math.rad(randomX),math.rad(randomY),math.rad(randomZ)))
+kill(TargetRP,CFrame.new(0,2.25,.25)+offset,CFrame.Angles(math.rad(randomX),math.rad(randomY),math.rad(randomZ)))
+kill(TargetRP,CFrame.new(-2.25,-1.5,2.25)+offset,CFrame.Angles(math.rad(randomX),math.rad(randomY),math.rad(randomZ)))
+kill(TargetRP,CFrame.new(0,1.5,0)+offset,CFrame.Angles(math.rad(randomX),math.rad(randomY),math.rad(randomZ)))
+kill(TargetRP,CFrame.new(0,-1.5,0)+offset,CFrame.Angles(math.rad(randomX),math.rad(randomY),math.rad(randomZ)))
+end
+task.wait(.1)
+if PCar and PCar.PrimaryPart then
+PCar:PivotTo(CFrame.new(0,-470,0))
+end
+task.wait(.2)
+Humanoid.Sit=false
+task.wait(.1)
+RootPart.CFrame=OldPos
+local args={[1]="DeleteAllVehicles"}
+Services.ReplicatedStorage.RE:FindFirstChild("1Ca1r"):FireServer(unpack(args))
+end
+end
+end)
+end})
+flingsTab:AddButton({Name="Fling Boat",Callback=function()
+pcall(function()
+if not F.target then return end
+local Character=LocalPlayer.Character
+local Humanoid=Character and Character:FindFirstChildOfClass("Humanoid")
+local RootPart=Character and Character:FindFirstChild("HumanoidRootPart")
+local Vehicles=Services.Workspace:FindFirstChild("Vehicles")
+if not Humanoid or not RootPart then return end
+local function spawnBoat()
+RootPart.CFrame=CFrame.new(1754,-2,58)
+task.wait(.5)
+Services.ReplicatedStorage.RE:FindFirstChild("1Ca1r"):FireServer("PickingBoat","MilitaryBoatFree")
+task.wait(1)
+return Vehicles and Vehicles:FindFirstChild(LocalPlayer.Name.."Car")
+end
+local PCar=Vehicles and Vehicles:FindFirstChild(LocalPlayer.Name.."Car")or spawnBoat()
+if not PCar then return end
+local Seat=PCar:FindFirstChild("Body")and PCar.Body:FindFirstChild("VehicleSeat")
+if not Seat then return end
+local tentativas=0
+repeat
+task.wait()
+RootPart.CFrame=Seat.CFrame*CFrame.new(0,math.random(-1,1),0)
+tentativas=tentativas+1
+until Humanoid.Sit or tentativas>100
+if not Humanoid.Sit then return end
+local SpinGyro=Instance.new("BodyGyro")
+SpinGyro.Parent=PCar.PrimaryPart
+SpinGyro.MaxTorque=Vector3.new(1e7,1e7,1e7)
+SpinGyro.P=1e7
+SpinGyro.CFrame=PCar.PrimaryPart.CFrame*CFrame.Angles(0,math.rad(90),0)
+Services.Workspace.Gravity=.1
+local TargetPlayer=Services.Players:FindFirstChild(F.target)
+if not TargetPlayer or not TargetPlayer.Character then return end
+local TargetC=TargetPlayer.Character
+local TargetH=TargetC:FindFirstChildOfClass("Humanoid")
+local TargetRP=TargetC:FindFirstChild("HumanoidRootPart")
+if not TargetRP or not TargetH then return end
+local function flingTarget()
+local vel=TargetRP.Velocity.Magnitude
+local dir=TargetH.MoveDirection
+local function kill(alvo,pos)
+if PCar and PCar.PrimaryPart then
+PCar:SetPrimaryPartCFrame(CFrame.new(alvo.Position)*pos)
+end
+end
+kill(TargetRP,CFrame.new(0,3,0)+dir*vel/1.05)
+kill(TargetRP,CFrame.new(0,-2.25,5)+dir*vel/1.05)
+kill(TargetRP,CFrame.new(0,2.25,.25)+dir*vel/1.1)
+kill(TargetRP,CFrame.new(-2.25,-1.5,2.25)+dir*vel/1.1)
+kill(TargetRP,CFrame.new(0,1.5,0)+dir*vel/1.05)
+kill(TargetRP,CFrame.new(0,-1.5,0)+dir*vel/1.05)
+end
+task.spawn(function()
+local teleportCount=0
+local spawnPos=CFrame.new(1754,5,58)
+while teleportCount<5 do
+task.wait(.5)
+if not PCar or not PCar.Parent then
+pcall(function()SpinGyro:Destroy()end)
+RootPart.CFrame=spawnPos
+teleportCount=teleportCount+1
+Humanoid.PlatformStand=true
+task.wait(.5)
+SpinGyro=Instance.new("BodyGyro")
+SpinGyro.Parent=PCar.PrimaryPart
+SpinGyro.MaxTorque=Vector3.new(2e9,2e9,2e9)
+SpinGyro.P=2e9
+SpinGyro.CFrame=PCar.PrimaryPart.CFrame*CFrame.Angles(0,math.rad(90),0)
+else
+break
+end
+end
+while true do
+task.wait(.5)
+if PCar and PCar.Parent then
+flingTarget()
+else
+break
+end
+end
+end)
+local a
+a=Services.RunService.Heartbeat:Connect(function()
+if not PCar or not PCar.Parent then
+Services.Workspace.Gravity=196.2
+a:Disconnect()
+end
+end)
+end)
+end})
+flingsTab:AddButton({Name="Fling Boat V2",Callback=function()
+pcall(function()
+if not F.target then return end
+local Character=LocalPlayer.Character
+local Humanoid=Character and Character:FindFirstChildOfClass("Humanoid")
+local RootPart=Character and Character:FindFirstChild("HumanoidRootPart")
+local Vehicles=Services.Workspace:FindFirstChild("Vehicles")
+if not Humanoid or not RootPart then return end
+local function spawnBoat()
+RootPart.CFrame=CFrame.new(1754,-2,58)
+task.wait(.5)
+Services.ReplicatedStorage.RE:FindFirstChild("1Ca1r"):FireServer("PickingBoat","MilitaryBoatFree")
+task.wait(1)
+return Vehicles:FindFirstChild(LocalPlayer.Name.."Car")
+end
+local PCar=Vehicles:FindFirstChild(LocalPlayer.Name.."Car")or spawnBoat()
+if not PCar then return end
+local Seat=PCar:FindFirstChild("Body")and PCar.Body:FindFirstChild("VehicleSeat")
+if not Seat then return end
+local tentativas=0
+repeat
+task.wait(.1)
+RootPart.CFrame=Seat.CFrame*CFrame.new(0,1,0)
+tentativas=tentativas+1
+until Humanoid.SeatPart==Seat or tentativas>100
+if Humanoid.SeatPart~=Seat then return end
+local TargetPlayer=Services.Players:FindFirstChild(F.target)
+if not TargetPlayer or not TargetPlayer.Character then return end
+local TargetC=TargetPlayer.Character
+local TargetH=TargetC:FindFirstChildOfClass("Humanoid")
+local TargetRP=TargetC:FindFirstChild("HumanoidRootPart")
+if not TargetRP or not TargetH then return end
+local Spin=Instance.new("BodyAngularVelocity")
+Spin.Name="Spinning"
+Spin.Parent=PCar.PrimaryPart
+Spin.MaxTorque=Vector3.new(0,math.huge,0)
+Spin.AngularVelocity=Vector3.new(0,1845,0)
+local function moveCar(TargetRP,offset)
+if PCar and PCar.PrimaryPart then
+PCar:SetPrimaryPartCFrame(CFrame.new(TargetRP.Position+offset))
+end
+end
+task.spawn(function()
+while PCar and PCar.Parent and TargetRP and TargetRP.Parent do
+task.wait(.01)
+local front=TargetRP.CFrame.LookVector*2
+moveCar(TargetRP,front+Vector3.new(0,7.5,0))
+if TargetRP.Position.Y>7000 then
+pcall(function()Spin:Destroy()end)
+pcall(function()PCar:Destroy()end)
+break
+end
+if PCar and PCar.PrimaryPart then
+local Rotation=CFrame.Angles(math.rad(math.random(-369,369)),math.rad(math.random(-369,369)),math.rad(math.random(-369,369)))
+PCar:SetPrimaryPartCFrame(CFrame.new(TargetRP.Position+front+Vector3.new(0,7.5,0))*Rotation)
+end
+end
+end)
+end)
+end})
+flingsTab:AddSection({Name="All Players"})
+flingsTab:AddToggle({Name="Glitch/Fling Couch (All Players)",Default=false,Callback=function(state)
+pcall(function()
+glitchFlingCouchActiveAll=state
+if not state then
+local char=LocalPlayer.Character
+if char and originalPositionGlitchCouch then
+local root=char:FindFirstChild("HumanoidRootPart")
+if root then
+local hum=char:FindFirstChildOfClass("Humanoid")
+if hum then
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,true)
+hum.PlatformStand=false
+end
+local bv=Instance.new("BodyVelocity")
+bv.Velocity=Vector3.new(0,0,0)
+bv.MaxForce=Vector3.new(9e9,9e9,9e9)
+bv.Parent=root
+root.CFrame=originalPositionGlitchCouch
+task.wait(.1)
+bv:Destroy()
+for _,p in pairs(char:GetDescendants())do
+if p:IsA("BasePart")then
+p.Velocity=Vector3.zero
+p.RotVelocity=Vector3.zero
+end
+end
+end
+originalPositionGlitchCouch=nil
+end
+if Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s")then
+local args={[1]="ClearAllTools"}
+Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s"):FireServer(unpack(args))
+end
+return
+end
+local char=LocalPlayer.Character
+if not char then
+char=LocalPlayer.CharacterAdded:Wait()
+task.wait(1)
+end
+local root=char:FindFirstChild("HumanoidRootPart")
+local hum=char:FindFirstChildOfClass("Humanoid")
+if not root or not hum then
+return
+end
+originalPositionGlitchCouch=root.CFrame
+task.spawn(function()
+while glitchFlingCouchActiveAll do
+local players=Services.Players:GetPlayers()
+for _,target in pairs(players)do
+if not glitchFlingCouchActiveAll then break end
+if target~=LocalPlayer and target.Character then
+local tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+local tHum=target.Character:FindFirstChildOfClass("Humanoid")
+if tRoot and tHum then
+if Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s")then
+local args={[1]="ClearAllTools"}
+Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s"):FireServer(unpack(args))
+end
+task.wait(.3)
+if Services.ReplicatedStorage.RE:FindFirstChild("1Too1l")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+end
+local tool=LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
+if tool then tool.Parent=char end
+SetFallen(-math.huge)
+local bv=Instance.new("BodyVelocity")
+bv.Name="FlingForce"
+bv.Velocity=Vector3.new(9e8,9e8,9e8)
+bv.MaxForce=Vector3.new(math.huge,math.huge,math.huge)
+bv.Parent=root
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,false)
+hum.PlatformStand=false
+Services.Workspace.CurrentCamera.CameraSubject=tRoot
+local angle=0
+local t=tick()
+while tick()-t<3 and glitchFlingCouchActiveAll and target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")do
+tHum=target.Character:FindFirstChildOfClass("Humanoid")
+tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+if not tRoot or tHum.Sit or tRoot.Position.Y>=70000 then break end
+angle=angle+30
+root.CFrame=CFrame.new(tRoot.Position+Vector3.new(0,1,0))*CFrame.Angles(math.rad(angle),0,0)
+root.Velocity=Vector3.new(9e8,9e8,9e8)
+root.RotVelocity=Vector3.new(9e8,9e8,9e8)
+task.wait(.02)
+end
+bv:Destroy()
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,true)
+hum.PlatformStand=false
+root.CFrame=originalPositionGlitchCouch or root.CFrame
+Services.Workspace.CurrentCamera.CameraSubject=hum
+for _,p in pairs(char:GetDescendants())do
+if p:IsA("BasePart")then
+p.Velocity=Vector3.zero
+p.RotVelocity=Vector3.zero
+end
+end
+hum:UnequipTools()
+if Services.ReplicatedStorage.RE:FindFirstChild("1Too1l")then
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+end
+end
+task.wait(.5)
+end
+end
+if glitchFlingCouchActiveAll then
+task.wait(1)
+end
+end
+end)
+end)
+end})
+flingsTab:AddToggle({Name="Fling Couch Rápido (Todos Jogadores)",Default=false,Callback=function(state)
+pcall(function()
+flingCouchFastActiveAll=state
+task.spawn(function()
+while flingCouchFastActiveAll do
+local players=Services.Players:GetPlayers()
+for _,target in pairs(players)do
+if not flingCouchFastActiveAll then break end
+if target~=LocalPlayer and target.Character then
+local char=LocalPlayer.Character
+local root=char and char:FindFirstChild("HumanoidRootPart")
+local tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+local tHum=target.Character:FindFirstChildOfClass("Humanoid")
+local hum=char and char:FindFirstChildOfClass("Humanoid")
+if root and tRoot and tHum and hum then
+local args={[1]="ClearAllTools"}
+Services.ReplicatedStorage.RE:FindFirstChild("1Clea1rTool1s"):FireServer(unpack(args))
+task.wait(.2)
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+local original=root.CFrame
+local tool=LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
+if tool then tool.Parent=char end
+SetFallen(-math.huge)
+local bv=Instance.new("BodyVelocity")
+bv.Name="FlingForce"
+bv.Velocity=Vector3.new(9e8,9e8,9e8)
+bv.MaxForce=Vector3.new(math.huge,math.huge,math.huge)
+bv.Parent=root
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,false)
+hum.PlatformStand=false
+Services.Workspace.CurrentCamera.CameraSubject=tRoot
+local angle=0
+local flingDuration=3
+local startTime=tick()
+while flingCouchFastActiveAll and target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")do
+if tick()-startTime>=flingDuration then break end
+tHum=target.Character:FindFirstChildOfClass("Humanoid")
+tRoot=target.Character:FindFirstChild("HumanoidRootPart")
+if not tRoot or tHum.Sit or tRoot.Position.Y>=70000 then break end
+local moveDir=tHum.MoveDirection
+local offset=Vector3.new(0,0,0)
+if moveDir.Magnitude>=.01 then
+local speed=tHum.WalkSpeed
+local studs=13
+if speed>16 then studs=studs+math.floor((speed-16)/9)*9 end
+offset=moveDir.Unit*studs
+end
+angle=angle+90
+root.CFrame=CFrame.new(tRoot.Position+offset+Vector3.new(0,1,0))*CFrame.Angles(math.rad(angle),0,0)
+root.Velocity=Vector3.new(9e8,9e8,9e8)
+root.RotVelocity=Vector3.new(9e8,9e8,9e8)
+task.wait(.02)
+end
+bv:Destroy()
+hum:SetStateEnabled(Enum.HumanoidStateType.Seated,true)
+hum.PlatformStand=false
+root.CFrame=original
+Services.Workspace.CurrentCamera.CameraSubject=hum
+for _,p in pairs(char:GetDescendants())do
+if p:IsA("BasePart")then
+p.Velocity=Vector3.zero
+p.RotVelocity=Vector3.zero
+end
+end
+hum:UnequipTools()
+Services.ReplicatedStorage.RE:FindFirstChild("1Too1l"):InvokeServer("PickingTools","Couch")
+end
+task.wait(.5)
+end
+end
+if flingCouchFastActiveAll then
+task.wait(1)
+end
+end
+end)
+end)
+end})
+flingsTab:AddToggle({Name="Fling Canoa (All Players)",Default=false,Callback=function(state)
+pcall(function()
+flingCanoaActiveAll=state
+if not state then
+if originalPositionOnCanoa then
+local char=LocalPlayer.Character
+if char then
+local root=char:FindFirstChild("HumanoidRootPart")
+if root then
+local bv=Instance.new("BodyVelocity")
+bv.Velocity=Vector3.new(0,0,0)
+bv.MaxForce=Vector3.new(9e9,9e9,9e9)
+bv.P=9e9
+bv.Parent=root
+root.CFrame=originalPositionOnCanoa
+task.wait(.1)
+bv:Destroy()
+end
+end
+originalPositionOnCanoa=nil
+end
+return
+end
+local char=LocalPlayer.Character
+if not char then
+char=LocalPlayer.CharacterAdded:Wait()
+task.wait(1)
+end
+local humanoid=char:FindFirstChildOfClass("Humanoid")
+local root=char:FindFirstChild("HumanoidRootPart")
+if not humanoid or not root or humanoid.Health<=0 then
+return
+end
+originalPositionOnCanoa=root.CFrame
+task.spawn(function()
+while flingCanoaActiveAll do
+local players=Services.Players:GetPlayers()
+for _,target in pairs(players)do
+if not flingCanoaActiveAll then break end
+if target~=LocalPlayer and target.Character then
+if humanoid.Sit then
+humanoid.Sit=false
+task.wait(.5)
+end
+root.CFrame=Services.Workspace.WorkspaceCom["001_CanoeCloneButton"].Button.CFrame
+task.wait(.4)
+fireclickdetector(Services.Workspace.WorkspaceCom["001_CanoeCloneButton"].Button.ClickDetector,0)
+task.wait(.4)
+local canoe=Services.Workspace.WorkspaceCom["001_CanoeStorage"].Canoe
+if canoe then
+local seat=canoe:FindFirstChild("VehicleSeat")
+if seat then
+if not canoe.PrimaryPart then
+canoe.PrimaryPart=seat
+end
+local tentativas=0
+local sentou=false
+repeat
+if tentativas<50 then
+char:MoveTo(seat.Position+Vector3.new(0,2,0))
+else
+root.CFrame=seat.CFrame
+end
+task.wait(.05)
+seat:Sit(humanoid)
+tentativas=tentativas+1
+sentou=humanoid.Sit
+until sentou or tentativas>100 or not flingCanoaActiveAll
+if sentou and flingCanoaActiveAll then
+local targetChar=target.Character
+local targetRoot=targetChar:FindFirstChild("HumanoidRootPart")
+local targetHum=targetChar:FindFirstChildOfClass("Humanoid")
+if targetRoot and targetHum and targetHum.Health>0 then
+local force=Instance.new("BodyForce",canoe.PrimaryPart)
+local angular=Instance.new("BodyAngularVelocity",canoe.PrimaryPart)
+angular.MaxTorque=Vector3.new(1e9,1e9,1e9)
+angular.AngularVelocity=Vector3.new(500,2500,500)
+angular.P=1e9
+local distancia=8
+local sentido=1
+local start=tick()
+while tick()-start<3 and humanoid.Sit and targetChar and targetHum and targetHum.Health>0 and flingCanoaActiveAll and humanoid.Health>0 do
+local offset=targetRoot.CFrame.LookVector*distancia*sentido
+local pos=targetRoot.Position+offset
+canoe:SetPrimaryPartCFrame(CFrame.new(pos,targetRoot.Position))
+sentido=-sentido
+local dir=(targetRoot.Position-canoe.PrimaryPart.Position).Unit
+force.Force=dir*500000+Vector3.new(0,Services.Workspace.Gravity*canoe.PrimaryPart:GetMass(),0)
+task.wait(.03)
+end
+pcall(function()force:Destroy()end)
+pcall(function()angular:Destroy()end)
+end
+humanoid.Sit=false
+end
+end
+end
+end
+task.wait(.5)
+end
+end
+if flingCanoaActiveAll then
+task.wait(1)
+end
+end
+end)
+end)
+end})
+flingsTab:AddToggle({Name="Fling Boat (All Players)",Default=false,Callback=function(state)
+pcall(function()
+flingBoatActiveAll=state
+if not state then
+Services.Workspace.Gravity=196.2
+return
+end
+task.spawn(function()
+while flingBoatActiveAll do
+local players=Services.Players:GetPlayers()
+for _,targetPlayer in pairs(players)do
+if not flingBoatActiveAll then break end
+if targetPlayer~=LocalPlayer and targetPlayer.Character then
+local Character=LocalPlayer.Character
+local Humanoid=Character and Character:FindFirstChildOfClass("Humanoid")
+local RootPart=Character and Character:FindFirstChild("HumanoidRootPart")
+local Vehicles=Services.Workspace:FindFirstChild("Vehicles")
+if Humanoid and RootPart then
+local function spawnBoat()
+RootPart.CFrame=CFrame.new(1754,-2,58)
+task.wait(.5)
+Services.ReplicatedStorage.RE:FindFirstChild("1Ca1r"):FireServer("PickingBoat","MilitaryBoatFree")
+task.wait(1)
+return Vehicles and Vehicles:FindFirstChild(LocalPlayer.Name.."Car")
+end
+local PCar=Vehicles and Vehicles:FindFirstChild(LocalPlayer.Name.."Car")or spawnBoat()
+if PCar then
+local Seat=PCar:FindFirstChild("Body")and PCar.Body:FindFirstChild("VehicleSeat")
+if Seat then
+local tentativas=0
+repeat
+task.wait(.1)
+RootPart.CFrame=Seat.CFrame*CFrame.new(0,math.random(-1,1),0)
+tentativas=tentativas+1
+until Humanoid.Sit or not flingBoatActiveAll or tentativas>100
+if flingBoatActiveAll then
+local SpinGyro=Instance.new("BodyGyro")
+SpinGyro.Parent=PCar.PrimaryPart
+SpinGyro.MaxTorque=Vector3.new(1e7,1e7,1e7)
+SpinGyro.P=1e7
+SpinGyro.CFrame=PCar.PrimaryPart.CFrame*CFrame.Angles(0,math.rad(90),0)
+Services.Workspace.Gravity=.1
+local TargetC=targetPlayer.Character
+local TargetH=TargetC:FindFirstChildOfClass("Humanoid")
+local TargetRP=TargetC:FindFirstChild("HumanoidRootPart")
+if TargetRP and TargetH then
+local function flingTarget()
+local vel=TargetRP.Velocity.Magnitude
+local dir=TargetH.MoveDirection
+local function kill(alvo,pos)
+if PCar and PCar.PrimaryPart then
+PCar:SetPrimaryPartCFrame(CFrame.new(alvo.Position)*pos)
+end
+end
+kill(TargetRP,CFrame.new(0,3,0)+dir*vel/1.05)
+kill(TargetRP,CFrame.new(0,-2.25,5)+dir*vel/1.05)
+kill(TargetRP,CFrame.new(0,2.25,.25)+dir*vel/1.1)
+kill(TargetRP,CFrame.new(-2.25,-1.5,2.25)+dir*vel/1.1)
+kill(TargetRP,CFrame.new(0,1.5,0)+dir*vel/1.05)
+kill(TargetRP,CFrame.new(0,-1.5,0)+dir*vel/1.05)
+end
+local startTime=tick()
+while flingBoatActiveAll and targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChildOfClass("Humanoid")do
+if tick()-startTime>=3 then break end
+TargetH=targetPlayer.Character:FindFirstChildOfClass("Humanoid")
+TargetRP=targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+if not TargetRP or TargetH.Sit or TargetRP.Position.Y>=70000 then break end
+flingTarget()
+task.wait(.02)
+end
+end
+Services.Workspace.Gravity=196.2
+pcall(function()SpinGyro:Destroy()end)
+end
+end
+end
+end
+end
+task.wait(.5)
+end
+end
+if flingBoatActiveAll then
+task.wait(1)
+end
+end
+end)
+end)
+end})
+flingsTab:AddToggle({Name="Fling Boat V2 (All Players)",Default=false,Callback=function(state)
+pcall(function()
+flingBoatV2ActiveAll=state
+if not state then return end
+task.spawn(function()
+while flingBoatV2ActiveAll do
+local players=Services.Players:GetPlayers()
+for _,targetPlayer in pairs(players)do
+if not flingBoatV2ActiveAll then break end
+if targetPlayer~=LocalPlayer and targetPlayer.Character then
+local Character=LocalPlayer.Character
+local Humanoid=Character and Character:FindFirstChildOfClass("Humanoid")
+local RootPart=Character and Character:FindFirstChild("HumanoidRootPart")
+local Vehicles=Services.Workspace:FindFirstChild("Vehicles")
+if Humanoid and RootPart and Vehicles then
+local function spawnBoat()
+RootPart.CFrame=CFrame.new(1754,-2,58)
+task.wait(.5)
+Services.ReplicatedStorage.RE:FindFirstChild("1Ca1r"):FireServer("PickingBoat","MilitaryBoatFree")
+task.wait(1)
+return Vehicles:FindFirstChild(LocalPlayer.Name.."Car")
+end
+local PCar=Vehicles:FindFirstChild(LocalPlayer.Name.."Car")or spawnBoat()
+if PCar then
+local Seat=PCar:FindFirstChild("Body")and PCar.Body:FindFirstChild("VehicleSeat")
+if Seat then
+local tentativas=0
+repeat
+task.wait(.1)
+RootPart.CFrame=Seat.CFrame*CFrame.new(0,1,0)
+tentativas=tentativas+1
+until Humanoid.SeatPart==Seat or not flingBoatV2ActiveAll or tentativas>100
+if flingBoatV2ActiveAll then
+local TargetC=targetPlayer.Character
+local TargetH=TargetC:FindFirstChildOfClass("Humanoid")
+local TargetRP=TargetC:FindFirstChild("HumanoidRootPart")
+if TargetRP and TargetH then
+local Spin=Instance.new("BodyAngularVelocity")
+Spin.Name="Spinning"
+Spin.Parent=PCar.PrimaryPart
+Spin.MaxTorque=Vector3.new(0,math.huge,0)
+Spin.AngularVelocity=Vector3.new(0,1845,0)
+local startTime=tick()
+while flingBoatV2ActiveAll and targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChildOfClass("Humanoid")do
+if tick()-startTime>=3 then break end
+TargetH=targetPlayer.Character:FindFirstChildOfClass("Humanoid")
+TargetRP=targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+if not TargetRP or TargetH.Sit or TargetRP.Position.Y>=70000 then break end
+local front=TargetRP.CFrame.LookVector*2
+if PCar and PCar.PrimaryPart then
+local Rotation=CFrame.Angles(math.rad(math.random(-369,369)),math.rad(math.random(-369,369)),math.rad(math.random(-369,369)))
+PCar:SetPrimaryPartCFrame(CFrame.new(TargetRP.Position+front+Vector3.new(0,7.5,0))*Rotation)
+end
+task.wait(.02)
+end
+pcall(function()Spin:Destroy()end)
+end
+end
+end
+end
+end
+task.wait(.5)
+end
+end
+if flingBoatV2ActiveAll then
+task.wait(1)
+end
+end
+end)
+end)
+end})
+flingsTab:AddSection({"News"})
+do
+flingsTab:AddButton({Name="Prender Player",Callback=function()
+pcall(function()
+if not F.target then
+return
+end
+local Character=LocalPlayer.Character
+local Humanoid=Character and Character:FindFirstChildOfClass("Humanoid")
+local RootPart=Character and Character:FindFirstChild("HumanoidRootPart")
+if not Humanoid or not RootPart then return end
+local originalPosition=RootPart.CFrame
+local positions={CFrame.new(-2014,-3,1393),CFrame.new(777,-6,1937),CFrame.new(1952,-6,1372),CFrame.new(2766,-3,-1153),CFrame.new(1843,-4,1366)}
+local randomPosition=positions[math.random(1,#positions)]
+RootPart.CFrame=randomPosition
+task.wait(.5)
+local args={"PickingBoat","PirateFree","Boat"}
+game:GetService("ReplicatedStorage"):WaitForChild("RE"):WaitForChild("1Ca1r"):FireServer(unpack(args))
+task.wait(2)
+local Vehicles=workspace:FindFirstChild("Vehicles")
+local car=Vehicles and Vehicles:FindFirstChild(LocalPlayer.Name.."Car")
+if car and car.PrimaryPart then
+local targetPlayer=game.Players:FindFirstChild(F.target)
+if targetPlayer and targetPlayer.Character then
+local targetHrp=targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+if targetHrp then
+car:SetPrimaryPartCFrame(targetHrp.CFrame*CFrame.new(0,0,-3))
+task.wait(.3)
+RootPart.CFrame=car.PrimaryPart.CFrame*CFrame.new(0,0,2)
+task.wait(.3)
+local lv=Instance.new("LinearVelocity")
+lv.Parent=car.PrimaryPart
+lv.MaxForce=50000
+lv.VectorVelocity=targetHrp.CFrame.LookVector*120
+task.wait(.1)
+if Humanoid then
+Humanoid.Jump=true
+end
+task.wait(.2)
+lv:Destroy()
+end
+end
+end
+RootPart.CFrame=originalPosition
+end)
+end})
+local lp=game:GetService("Players").LocalPlayer
+local xy
+local colParts={}
+local colConn
+local function c(d)
+pcall(function()
+if d:IsA("BasePart")and not d.Anchored and not colParts[d]then
+colParts[d]=true
+d.CanCollide=false
+end
+end)
+end
+local function e()
+pcall(function()
+for _,f in ipairs(workspace:GetDescendants())do
+c(f)
+end
+if colConn then colConn:Disconnect()end
+colConn=workspace.DescendantAdded:Connect(function(f)
+c(f)
+end)
+end)
+end
+local function g()
+pcall(function()
+if colConn then colConn:Disconnect()colConn=nil end
+for d in pairs(colParts)do
+if d and d.Parent then
+d.CanCollide=true
+end
+end
+colParts={}
+end)
+end
+function EnableAntiSit()
+pcall(function()
+local function zq()
+local aa=lp.Character or lp.CharacterAdded:Wait()
+local bb=aa:WaitForChild("Humanoid")
+bb:SetStateEnabled(Enum.HumanoidStateType.Seated,false)
+end
+zq()
+if xy then xy:Disconnect()end
+xy=lp.CharacterAdded:Connect(function()
+zq()
+end)
+end)
+end
+function DisableAntiSit()
+pcall(function()
+if xy then
+xy:Disconnect()
+xy=nil
+end
+local cc=lp.Character
+if cc and cc:FindFirstChild("Humanoid")then
+cc.Humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated,true)
+end
+end)
+end
+local function EnableAntiCrash()
+pcall(function()
+local bulletScript=lp.PlayerScripts:FindFirstChild("BulletVisualizerScript")
+if bulletScript then
+bulletScript.Disabled=true
+end
+end)
+end
+local function DisableAntiCrash()
+pcall(function()
+local bulletScript=lp.PlayerScripts:FindFirstChild("BulletVisualizerScript")
+if bulletScript then
+bulletScript.Disabled=false
+end
+end)
+end
+local function EnableAntiVoid()
+pcall(function()
+workspace.FallenPartsDestroyHeight=0/0
+end)
+end
+local function DisableAntiVoid()
+pcall(function()
+workspace.FallenPartsDestroyHeight=-500
+end)
+end
+local AntiLagServerEnabled=false
+local function DeleteDupeTools(player)
+pcall(function()
+local backpack=player:FindFirstChildOfClass("Backpack")
+local char=player.Character
+if not(backpack or char)then return end
+local containers={backpack,char}
+local count={}
+for _,container in ipairs(containers)do
+if container then
+for _,tool in ipairs(container:GetChildren())do
+if tool:IsA("Tool")then
+count[tool.Name]=(count[tool.Name]or 0)+1
+end
+end
+end
+end
+for toolName,num in pairs(count)do
+if num>=5 then
+local toDelete=num-1
+for _,container in ipairs(containers)do
+if container then
+for _,tool in ipairs(container:GetChildren())do
+if tool:IsA("Tool")and tool.Name==toolName and toDelete>0 then
+tool:Destroy()
+toDelete=toDelete-1
+end
+end
+end
+end
+end
+end
+end)
+end
+local function MonitorPlayer(player)
+pcall(function()
+local function watchContainer(container)
+container.ChildAdded:Connect(function(child)
+if AntiLagServerEnabled and child:IsA("Tool")then
+DeleteDupeTools(player)
+end
+end)
+end
+local function setupCharacter(char)
+local backpack=player:FindFirstChildOfClass("Backpack")
+if backpack then watchContainer(backpack)end
+watchContainer(char)
+end
+player.CharacterAdded:Connect(setupCharacter)
+if player.Character then setupCharacter(player.Character)end
+end)
+end
+for _,p in ipairs(game:GetService("Players"):GetPlayers())do
+MonitorPlayer(p)
+end
+game:GetService("Players").PlayerAdded:Connect(MonitorPlayer)
+if TabProtection then
+TabProtection:AddSection("Proteções")
+TabProtection:AddToggle({Name="Anti Collision",Default=false,Callback=function(Value)
+pcall(function()
+if Value then
+e()
+else
+g()
+end
+end)
+end})
+TabProtection:AddToggle({Name="Anti Sit",Default=false,Callback=function(Value)
+pcall(function()
+if Value then
+EnableAntiSit()
+else
+DisableAntiSit()
+end
+end)
+end})
+TabProtection:AddToggle({Name="Anti Crash",Default=false,Callback=function(Value)
+pcall(function()
+if Value then
+EnableAntiCrash()
+else
+DisableAntiCrash()
+end
+end)
+end})
+TabProtection:AddToggle({Name="Anti Void",Default=false,Callback=function(Value)
+pcall(function()
+if Value then
+EnableAntiVoid()
+else
+DisableAntiVoid()
+end
+end)
+end})
+TabProtection:AddToggle({Name="Anti Lag Server",Default=false,Callback=function(Value)
+pcall(function()
+AntiLagServerEnabled=Value
+end)
+end})
+end
+local TargetIDs={[115959405843119]=true,[115869670697835]=true,[100839513065432]=true}
+local AntiNukeEnabled=false
+local Connections={}
+local PlayerAddedConnection
+local PlayerRemovingConnection
+local function HasID(list)
+pcall(function()
+if typeof(list)=="table"then
+for _,id in ipairs(list)do
+id=tonumber(id)
+if TargetIDs[id]then
+return true
+end
+end
+else
+local id=tonumber(list)
+if TargetIDs[id]then
+return true
+end
+end
+end)
+return false
+end
+local function DetectSameAsCopyAvatar(desc)
+pcall(function()
+if HasID(desc.Head)then return true end
+if HasID(desc.Face)then return true end
+if HasID(desc.Shirt)then return true end
+if HasID(desc.Pants)then return true end
+local body={"Torso","RightArm","LeftArm","RightLeg","LeftLeg"}
+for _,b in ipairs(body)do
+if HasID(desc[b])then return true end
+end
+local accessories=desc:GetAccessories()
+for _,ac in ipairs(accessories)do
+if ac.AssetId and TargetIDs[tonumber(ac.AssetId)]then
+return true
+end
+end
+local animations={"IdleAnimation","WalkAnimation","RunAnimation","JumpAnimation","ClimbAnimation","FallAnimation","SwimAnimation"}
+for _,anim in ipairs(animations)do
+if HasID(desc[anim])then return true end
+end
+end)
+return false
+end
+local function DestroyParts(char)
+pcall(function()
+local list={"Head","Torso","UpperTorso","LowerTorso","Left Leg","Right Leg","LeftUpperLeg","RightUpperLeg","LeftLowerLeg","RightLowerLeg"}
+for _,name in ipairs(list)do
+local part=char:FindFirstChild(name)
+if part then part:Destroy()end
+end
+end)
+end
+local function CheckCharacter(player,char)
+if not AntiNukeEnabled then return end
+if player==lp then return end
+pcall(function()
+local hum=char:FindFirstChildOfClass("Humanoid")
+if not hum then return end
+local desc=hum:GetAppliedDescription()
+if DetectSameAsCopyAvatar(desc)then
+DestroyParts(char)
+end
+if Connections[player]then
+Connections[player]:Disconnect()
+end
+Connections[player]=hum.DescendantAdded:Connect(function()
+if not AntiNukeEnabled then return end
+local newDesc=hum:GetAppliedDescription()
+if DetectSameAsCopyAvatar(newDesc)then
+DestroyParts(char)
+end
+end)
+end)
+end
+local function Setup(player)
+if player==lp then return end
+pcall(function()
+if player.Character then
+CheckCharacter(player,player.Character)
+end
+player.CharacterAdded:Connect(function(c)
+CheckCharacter(player,c)
+end)
+end)
+end
+if TabProtection then
+TabProtection:AddToggle({Name="Anti Skybox/Nuke",Default=false,Callback=function(v)
+pcall(function()
+AntiNukeEnabled=v
+if v then
+for _,p in ipairs(game:GetService("Players"):GetPlayers())do
+Setup(p)
+end
+PlayerAddedConnection=game:GetService("Players").PlayerAdded:Connect(Setup)
+PlayerRemovingConnection=game:GetService("Players").PlayerRemoving:Connect(function(p)
+if Connections[p]then
+Connections[p]:Disconnect()
+Connections[p]=nil
+end
+end)
+else
+if PlayerAddedConnection then
+PlayerAddedConnection:Disconnect()
+end
+if PlayerRemovingConnection then
+PlayerRemovingConnection:Disconnect()
+end
+for _,conn in pairs(Connections)do
+conn:Disconnect()
+end
+Connections={}
+end
+end)
+end})
+end
+local AntiPropEnabled=false
+local AntiPropThread=nil
+if TabProtection then
+TabProtection:AddToggle({Name="Ant props(só funciona com house)",Default=false,Callback=function(state)
+AntiPropEnabled=state
+if not state then
+if AntiPropThread then
+task.cancel(AntiPropThread)
+AntiPropThread=nil
+end
+return
+end
+local Players=game:GetService("Players")
+local ReplicatedStorage=game:GetService("ReplicatedStorage")
+local LocalPlayer=Players.LocalPlayer
+local Character=LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local HRP=Character:WaitForChild("HumanoidRootPart")
+local OriginalCFrame=HRP.CFrame
+HRP.CFrame=CFrame.new(266,23,229)
+task.wait(1)
+pcall(function()
+ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Lot:Claim"):InvokeServer(3)
+end)
+task.wait(.5)
+pcall(function()
+ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Lot:BuildProperty"):InvokeServer(3,"005_Motel")
+end)
+task.wait(1)
+HRP.CFrame=OriginalCFrame
+AntiPropThread=task.spawn(function()
+local SavedCFrame=nil
+local Teleported=false
+local TeleportTime=0
+while AntiPropEnabled do
+pcall(function()
+Character=LocalPlayer.Character
+HRP=Character and Character:FindFirstChild("HumanoidRootPart")
+if not HRP then
+return
+end
+local CheckPart=Character:FindFirstChild("UpperTorso")or Character:FindFirstChild("Torso")or HRP
+local WorkspaceCom=workspace:FindFirstChild("WorkspaceCom")
+local TrafficCones=WorkspaceCom and WorkspaceCom:FindFirstChild("001_TrafficCones")
+local PropDetected=false
+if TrafficCones then
+for _,obj in ipairs(TrafficCones:GetDescendants())do
+if obj:IsA("BasePart")then
+if(obj.Position-CheckPart.Position).Magnitude<=4 then
+PropDetected=true
+break
+end
+end
+end
+end
+local Lots=workspace:FindFirstChild("001_Lots")
+local HouseModel=nil
+if Lots then
+local House=Lots:FindFirstChild(LocalPlayer.Name.."House")
+local Picked=House and House:FindFirstChild("HousePickedByPlayer")
+HouseModel=Picked and Picked:FindFirstChild("HouseModel")
+end
+local ClearProps=HouseModel and HouseModel:FindFirstChild("Permissions:ClearProps")
+if PropDetected then
+if not Teleported then
+SavedCFrame=HRP.CFrame
+local HousePart=HouseModel and(HouseModel.PrimaryPart or HouseModel:FindFirstChildWhichIsA("BasePart"))
+if HousePart then
+HRP.CFrame=HousePart.CFrame+Vector3.new(0,5,0)
+end
+Teleported=true
+TeleportTime=tick()
+end
+if ClearProps then
+pcall(function()ClearProps:InvokeServer()end)
+end
+else
+if Teleported then
+if ClearProps then
+pcall(function()ClearProps:InvokeServer()end)
+end
+if SavedCFrame and(tick()-TeleportTime)>=4 then
+HRP.CFrame=SavedCFrame
+SavedCFrame=nil
+Teleported=false
+TeleportTime=0
+end
+end
+end
+end)
+task.wait(.1)
+end
+end)
+end})
+end
+if ToolsTab then
+local quantidadeBomb=15
+local autoAtivo=false
+local spamAtivo=false
+local posicaoSalva=nil
+local function contarBombs(player)
+local total=0
+local backpack=player:FindFirstChildOfClass("Backpack")
+if backpack then
+for _,v in ipairs(backpack:GetChildren())do
+if v.Name=="Bomb"then total=total+5 end
+end
+end
+local char=player.Character
+if char then
+for _,v in ipairs(char:GetChildren())do
+if v.Name=="Bomb"then total=total+5 end
+end
+end
+return total
+end
+ToolsTab:AddSlider({Name="Quantidade de Bombas",Min=0,Max=2000,Increase=1,Default=15,Callback=function(value)
+quantidadeBomb=value
+end})
+ToolsTab:AddToggle({Name="Pegar Bombas",Default=false,Callback=function(state)
+autoAtivo=state
+local player=game.Players.LocalPlayer
+local character=player.Character or player.CharacterAdded:Wait()
+local hrp=character:WaitForChild("HumanoidRootPart")
+local wcom=workspace:FindFirstChild("WorkspaceCom")
+local crim=wcom and wcom:FindFirstChild("001_CriminalWeapons")
+local give=crim and crim:FindFirstChild("GiveTools")
+local bomb=give and give:FindFirstChild("Bomb")
+if not bomb then return end
+local click=bomb:FindFirstChildOfClass("ClickDetector")
+if autoAtivo then
+posicaoSalva=hrp.CFrame
+hrp.CFrame=bomb.CFrame+Vector3.new(0,3,0)
+if click then
+local alvo=quantidadeBomb
+local tentativas=0
+while contarBombs(player)<alvo and autoAtivo do
+fireclickdetector(click,0)
+tentativas=tentativas+2
+task.wait()
+if tentativas>alvo*5 then break end
+end
+end
+else
+if posicaoSalva then
+hrp.CFrame=posicaoSalva
+end
+end
+end})
+ToolsTab:AddToggle({Name="Explodir Bombas",Default=false,Callback=function(state)
+spamAtivo=state
+if spamAtivo then
+task.spawn(function()
+while spamAtivo do
+local player=game:GetService("Players").LocalPlayer
+local character=player.Character or player.CharacterAdded:Wait()
+local backpack=player.Backpack
+local remote=game:GetService("ReplicatedStorage"):WaitForChild("RE"):WaitForChild("1Blo1wBomb1sServe1r")
+local allTools={}
+for _,v in ipairs(backpack:GetChildren())do
+if v.Name=="Bomb"then table.insert(allTools,v)end
+end
+for _,v in ipairs(character:GetChildren())do
+if v.Name=="Bomb"then table.insert(allTools,v)end
+end
+for _,v in ipairs(player.StarterGear:GetChildren())do
+if v.Name=="Bomb"then table.insert(allTools,v)end
+end
+for _,bombTool in ipairs(allTools)do
+bombTool.Parent=character
+task.spawn(function()
+task.wait(1)
+bombTool:Activate()
+end)
+end
+task.wait(.5)
+local args={"Bomb"..player.Name}
+remote:FireServer(unpack(args))
+end
+end)
+end
+end})
+ToolsTab:AddSection({"Spam Sniper"})
+ToolsTab:AddToggle({Name="Parar/Começar Spam(Sniper)",Default=false,Callback=function(Value)
+getgenv().BombActive=Value
+if getgenv().BombActive then
+task.spawn(function()
+local Player=game.Players.LocalPlayer
+local Character=Player.Character or Player.CharacterAdded:Wait()
+local HumanoidRootPart=Character:WaitForChild("HumanoidRootPart")
+local wcom=workspace:FindFirstChild("WorkspaceCom")
+local crim=wcom and wcom:FindFirstChild("001_CriminalWeapons")
+local give=crim and crim:FindFirstChild("GiveTools")
+local ToolPart=give and give:FindFirstChild("Sniper")
+if not ToolPart then return end
+local OriginalCFrame=HumanoidRootPart.CFrame
+while getgenv().BombActive do
+HumanoidRootPart.CFrame=ToolPart.CFrame
+fireclickdetector(ToolPart.ClickDetector)
+task.wait()
+end
+HumanoidRootPart.CFrame=OriginalCFrame
+while getgenv().BombActive do
+for _,Tool in pairs(Character:GetChildren())do
+if Tool:IsA("Tool")then
+Tool:Activate()
+end
+end
+for i=1,5 do
+game:GetService("ReplicatedStorage").RE["1Blo1wSniper1sServe1r"]:FireServer("Sniper"..Player.Name)
+end
+task.wait(.1)
+end
+end)
+end
+end})
+ToolsTab:AddSection({"Spam Card"})
+ToolsTab:AddToggle({Name="Spam Card",Default=false,Callback=function(Value)
+getgenv().CardActive=Value
+if getgenv().CardActive then
+task.spawn(function()
+while getgenv().CardActive do
+pcall(function()
+game:GetService("ReplicatedStorage").RE["1Giv1eAnimatio1nTool1s"]:FireServer("GiveCreditCard","CreditCardBoy")
+end)
+task.wait()
+end
+end)
+end
+end})
+end
+
+print("[Lyra] aba Config Flings carregada")
